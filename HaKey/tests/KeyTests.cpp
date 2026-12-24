@@ -991,27 +991,49 @@ void OverlappingHotstrings()
     Layer layer("abc", "abd");
 }
 
+struct TestStringLayer : Layers::BaseStringLayer
+{
+    explicit TestStringLayer(const char* trigger) : BaseStringLayer({{trigger, [] { return "x"; }}}) {}
+
+    void OnKey(Core::KeyContext& context) override
+    {
+        next(context);
+        ProcessKey(context);
+    }
+};
+
 void CrossLayerHotstringCollisions()
 {
-    struct Layer : Layers::BaseStringLayer
-    {
-        explicit Layer(const char* trigger) : BaseStringLayer({{trigger, [] { return "x"; }}}) {}
-
-        void OnKey(Core::KeyContext& context) override
-        {
-            next(context);
-            ProcessKey(context);
-        }
-    };
-
     auto construct = [](const char* first, const char* second) {
-        KeyDispatcher dispatcher(std::make_unique<Layer>(first),
+        KeyDispatcher dispatcher(std::make_unique<TestStringLayer>(first),
                                  std::make_unique<Layers::HomeRowNavigation>(),
-                                 std::make_unique<Layer>(second));
+                                 std::make_unique<TestStringLayer>(second));
     };
     for (auto pair : {std::pair{"abc", "bc"}, {"ab", "abc"}, {"abcde", "bcd"}, {"abc", "abc"}})
         ExpectTriggerCollision(pair.first, pair.second, [&] { construct(pair.first, pair.second); });
     construct("abc", "abd");
+}
+
+void CrossLayerHotstringAfterExpansion()
+{
+    for (bool reverse : {false, true})
+    {
+        auto first = std::make_unique<TestStringLayer>("ab");
+        auto second = std::make_unique<TestStringLayer>("bc");
+        if (reverse)
+            std::swap(first, second);
+        KeyDispatcher dispatcher(std::move(first), std::move(second));
+
+        Keyboard::Check(dispatcher.Process({A, Down}), {{A, Down}});
+        Keyboard::Check(dispatcher.Process({A, Up}), {{A, Up}});
+        Keyboard::Check(dispatcher.Process({B, Down}), {{B, Down}});
+        Keyboard::Check(dispatcher.Process({B, Up}), {
+            {B, Up}, {BACKSPACE, Down}, {BACKSPACE, Up},
+            {BACKSPACE, Down}, {BACKSPACE, Up}, {X, Down}, {X, Up}});
+        // The b was erased by the first expansion, so bc cannot match.
+        Keyboard::Check(dispatcher.Process({C, Down}), {{C, Down}});
+        Keyboard::Check(dispatcher.Process({C, Up}), {{C, Up}});
+    }
 }
 
 void BalancedTemporaryOutput()

@@ -23,6 +23,8 @@ namespace HaKey::Core
         KeyboardState keyboard;
         KeyResult result;
         KeyToggleState toggles;
+        // An expansion invalidates the text buffered by every string layer.
+        unsigned hotstring_generation = 0;
         KeyOutput output{keyboard, result};
 
         // Output must always refer to this context's keyboard and result.

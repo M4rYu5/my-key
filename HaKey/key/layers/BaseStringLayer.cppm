@@ -37,6 +37,7 @@ namespace HaKey::Layers
 
         std::optional<PendingReplacement> pending_replacement;
         std::string key_buffer;
+        unsigned buffer_generation = 0;
         std::array<bool, UCHAR_MAX + 1> starts{};
         std::array<bool, UCHAR_MAX + 1> ends{};
         std::size_t max_buffer_size = 0;
@@ -95,6 +96,13 @@ namespace HaKey::Layers
 
         void ProcessKey(Core::KeyContext& context)
         {
+            // Another layer may have erased part of this layer's trigger.
+            if (buffer_generation != context.hotstring_generation)
+            {
+                ClearMatch();
+                buffer_generation = context.hotstring_generation;
+            }
+
             if (context.key.IsDownOrRepeat())
                 HandleKeyPress(context);
             else if (context.key.IsUp())
@@ -102,6 +110,12 @@ namespace HaKey::Layers
         }
 
     private:
+        void ClearMatch()
+        {
+            pending_replacement.reset();
+            key_buffer.clear();
+        }
+
         void HandleKeyPress(const Core::KeyContext& context)
         {
             // Backspaces are safe only while the trigger is still the last text typed.
@@ -134,7 +148,8 @@ namespace HaKey::Layers
 
             const auto& [trigger, replacement] = *pending_replacement->match;
             PerformReplacement(context, trigger.size(), replacement());
-            pending_replacement.reset();
+            ClearMatch();
+            buffer_generation = ++context.hotstring_generation;
         }
 
         /// Return true if the character was appended to a possible trigger.
@@ -171,15 +186,12 @@ namespace HaKey::Layers
 
             for (char c : text)
                 Utils::SendChar(c, context);
-
-            key_buffer.clear();
         }
 
     public:
         void Reset() override
         {
-            pending_replacement.reset();
-            key_buffer.clear();
+            ClearMatch();
             Core::KeyChainHandler::Reset();
         }
     };
