@@ -16,12 +16,15 @@ namespace HaKey
 	export class KeyDispatcher : public Core::KeyChainHandler
 	{
 		Core::KeyContext context;
+		bool caps_lock_down = false;
+		bool num_lock_down = false;
 
 	public:
 		template<class... Layer>
 		explicit KeyDispatcher(std::unique_ptr<Layer>... layers)
 		{
 			(Add(std::move(layers)), ...);
+			// Queue the trigger's release before string replacement appends its taps.
 			Add(std::make_unique<Layers::PropagateKey>());
 		}
 
@@ -30,7 +33,7 @@ namespace HaKey
 		{
 			context.Reset(key);
 			OnKey(context);
-			return context.result.keys;
+			return finish_output();
 		}
 
 		/// Run the blocking keyboard event loop and send processed keys to the system.
@@ -45,9 +48,11 @@ namespace HaKey
 #if LINUX
 			System::LinuxKeyDispatcher dispatcher(
 				[this, &dispatcher](Core::Key key) { dispatcher.Send(Process(key)); },
-				[this] { Reset(); });
+				[this] { Reset(); },
+				context.toggles);
 #elif WINDOWS
 			System::WindowsKeyDispatcher dispatcher([this, &dispatcher](Core::Key key) {
+				context.toggles = System::WindowsKeyDispatcher::ReadToggles();
 				dispatcher.Send(Process(key));
 			});
 #endif
@@ -56,10 +61,12 @@ namespace HaKey
 #endif
 		}
 
-		/// Forget held keys and layer state.
+		/// Forget held keys and layer state. A new device may not report both lock LEDs.
 		void Reset() override
 		{
 			context.Reset();
+			caps_lock_down = false;
+			num_lock_down = false;
 			Core::KeyChainHandler::Reset();
 		}
 
@@ -73,6 +80,27 @@ namespace HaKey
 
 			next(context);
 			context.keyboard.EndEvent(context.key);
+		}
+
+		static void update_lock(const Core::Key& event, bool& held, bool& enabled)
+		{
+			// Windows reports repeats as additional downs.
+			if (event.IsDown() && !held)
+				enabled = !enabled;
+			held = !event.IsUp();
+		}
+
+		const std::vector<Core::Key>& finish_output()
+		{
+			// Predict from emitted keys until the platform reports its updated state.
+			for (const auto& event : context.result.keys)
+			{
+				if (event.Is(KeyCode::CAPSLOCK))
+					update_lock(event, caps_lock_down, context.toggles.caps_lock);
+				else if (event.Is(KeyCode::NUMLOCK))
+					update_lock(event, num_lock_down, context.toggles.num_lock);
+			}
+			return context.result.keys;
 		}
 	};
 }

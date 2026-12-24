@@ -34,6 +34,33 @@ import :LinuxSettings;
 
 namespace HaKey::System
 {
+	// Only replace predicted toggle states for LEDs the device actually reports.
+	export template<class Query>
+	bool ReadLinuxLockLeds(Core::KeyToggleState& toggles, Query query)
+	{
+		auto read_mask = [&](unsigned long request, unsigned long& mask)
+		{
+			while (query(request, &mask) < 0)
+				if (errno != EINTR)
+					return false;
+			return true;
+		};
+		constexpr auto caps = 1UL << LED_CAPSL;
+		constexpr auto num = 1UL << LED_NUML;
+		unsigned long supported = 0;
+		if (!read_mask(EVIOCGBIT(EV_LED, sizeof(supported)), supported))
+			return false;
+		if (!(supported & (caps | num)))
+			return true;
+
+		unsigned long state = 0;
+		if (!read_mask(EVIOCGLED(sizeof(state)), state))
+			return false;
+		if (supported & caps) toggles.caps_lock = (state & caps) != 0;
+		if (supported & num) toggles.num_lock = (state & num) != 0;
+		return true;
+	}
+
 	export class LinuxKeyDispatcher : public ISystemKeyDispatcher
 	{
 	private:
@@ -48,10 +75,11 @@ namespace HaKey::System
 		int uinput_fd = -1;
 		std::vector<input_event> ev_batch;
 		std::function<void()> reset_state;
+		Core::KeyToggleState& toggles;
 
 	public:
-		LinuxKeyDispatcher(std::function<void(Core::Key)> on_key, std::function<void()> reset_state)
-			: ISystemKeyDispatcher(std::move(on_key)), reset_state(std::move(reset_state))
+		LinuxKeyDispatcher(std::function<void(Core::Key)> on_key, std::function<void()> reset_state, Core::KeyToggleState& toggles)
+			: ISystemKeyDispatcher(std::move(on_key)), reset_state(std::move(reset_state)), toggles(toggles)
 		{
 			ev_batch.reserve(100);
 		}
@@ -141,7 +169,21 @@ namespace HaKey::System
 					mode = DeviceSelectionMode::Refresh;
 				return input_setup_failed("Cannot grab input device", device, error);
 			}
+			read_lock_leds();
 			return true;
+		}
+
+		void read_lock_leds()
+		{
+			const bool ok = ReadLinuxLockLeds(toggles, [this](unsigned long request, unsigned long* mask) {
+				return ioctl(input_fd, request, mask);
+			});
+			if (!ok)
+			{
+				const int error = errno;
+				std::cerr << "Cannot read keyboard LEDs, keeping local toggle state: "
+				          << std::strerror(error) << '\n';
+			}
 		}
 
 		ListenResult listen_to_device(const InputDevice &device)
@@ -170,7 +212,12 @@ namespace HaKey::System
 						return ListenResult::Disconnected;
 					if (bytes != sizeof(ev))
 						ThrowDeviceError("Cannot read input device", device.path, bytes < 0 ? errno : EIO);
-					if (ev.type != EV_KEY)
+					if (ev.type == EV_LED)
+					{
+						if (ev.code == LED_CAPSL) toggles.caps_lock = ev.value != 0;
+						if (ev.code == LED_NUML) toggles.num_lock = ev.value != 0;
+					}
+					else if (ev.type != EV_KEY)
 						write(uinput_fd, &ev, sizeof(ev));
 					else if (on_key)
 						on_key(Core::Key(ev.code, ev.value));

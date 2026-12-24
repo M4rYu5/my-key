@@ -58,6 +58,11 @@ namespace HaKey::System
 			WindowsHooks::on_key = on_key;
 		}
 
+		static Core::KeyToggleState ReadToggles()
+		{
+			return { (GetKeyState(VK_CAPITAL) & 1) != 0, (GetKeyState(VK_NUMLOCK) & 1) != 0 };
+		}
+
 		void Listen() override
 		{
 			// Install the hook

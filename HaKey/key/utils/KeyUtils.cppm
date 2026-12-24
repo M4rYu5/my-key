@@ -4,12 +4,13 @@ export module KeyUtils;
 
 import Core;
 import KeyCode;
+import KeyState;
 
 namespace HaKey::Utils
 {
     namespace Core = HaKey::Core;
 
-    export char KeyCodeToChar(KeyCode kc)
+    export char KeyCodeToChar(KeyCode kc, bool num_lock = true)
     {
         // This function returns the non-shifted character for a given KeyCode.
         // It's used to build the buffer for string matching.
@@ -30,10 +31,16 @@ namespace HaKey::Utils
         case KeyCode::N_6: return '6'; case KeyCode::N_7: return '7'; case KeyCode::N_8: return '8';
         case KeyCode::N_9: return '9';
 
-        case KeyCode::KP_0: return '0'; case KeyCode::KP_1: return '1'; case KeyCode::KP_2: return '2';
-        case KeyCode::KP_3: return '3'; case KeyCode::KP_4: return '4'; case KeyCode::KP_5: return '5';
-        case KeyCode::KP_6: return '6'; case KeyCode::KP_7: return '7'; case KeyCode::KP_8: return '8';
-        case KeyCode::KP_9: return '9';
+        case KeyCode::KP_0: return num_lock ? '0' : '\0';
+        case KeyCode::KP_1: return num_lock ? '1' : '\0';
+        case KeyCode::KP_2: return num_lock ? '2' : '\0';
+        case KeyCode::KP_3: return num_lock ? '3' : '\0';
+        case KeyCode::KP_4: return num_lock ? '4' : '\0';
+        case KeyCode::KP_5: return num_lock ? '5' : '\0';
+        case KeyCode::KP_6: return num_lock ? '6' : '\0';
+        case KeyCode::KP_7: return num_lock ? '7' : '\0';
+        case KeyCode::KP_8: return num_lock ? '8' : '\0';
+        case KeyCode::KP_9: return num_lock ? '9' : '\0';
 
         case KeyCode::SPACE: return ' ';
         case KeyCode::MINUS: return '-';
@@ -51,25 +58,34 @@ namespace HaKey::Utils
         case KeyCode::KP_ASTERISK: return '*';
         case KeyCode::KP_MINUS: return '-';
         case KeyCode::KP_PLUS: return '+';
-        case KeyCode::KP_DOT: return '.';
+        case KeyCode::KP_DOT: return num_lock ? '.' : '\0';
 
         default: return '\0';
         }
     }
 
-    export void SendChar(char c, Core::KeyResult &result)
+    export void SendChar(char c, Core::KeyContext &context)
     {
+        // Linux letter codes follow physical key positions, not alphabetic order.
+        static constexpr KeyCode letters[] = {
+            KeyCode::A, KeyCode::B, KeyCode::C, KeyCode::D, KeyCode::E, KeyCode::F,
+            KeyCode::G, KeyCode::H, KeyCode::I, KeyCode::J, KeyCode::K, KeyCode::L,
+            KeyCode::M, KeyCode::N, KeyCode::O, KeyCode::P, KeyCode::Q, KeyCode::R,
+            KeyCode::S, KeyCode::T, KeyCode::U, KeyCode::V, KeyCode::W, KeyCode::X,
+            KeyCode::Y, KeyCode::Z
+        };
         bool shift = false;
         KeyCode kc = KeyCode::NONE;
 
         if (c >= 'a' && c <= 'z')
         {
-            kc = static_cast<KeyCode>(static_cast<int>(KeyCode::A) + (c - 'a'));
+            shift = context.toggles.caps_lock;
+            kc = letters[c - 'a'];
         }
         else if (c >= 'A' && c <= 'Z')
         {
-            shift = true;
-            kc = static_cast<KeyCode>(static_cast<int>(KeyCode::A) + (c - 'A'));
+            shift = !context.toggles.caps_lock;
+            kc = letters[c - 'A'];
         }
         else
         {
@@ -116,8 +132,8 @@ namespace HaKey::Utils
 
         if (kc == KeyCode::NONE) return;
 
-        if (shift) result.AddPressed(KeyCode::LEFTSHIFT);
-        result.AddFullKey(kc);
-        if (shift) result.AddReleased(KeyCode::LEFTSHIFT);
+        if (shift) context.output.Send(KeyCode::LEFTSHIFT, KeyState::Down);
+        context.output.Type(kc);
+        if (shift) context.output.Send(KeyCode::LEFTSHIFT, KeyState::Up);
     }
 }

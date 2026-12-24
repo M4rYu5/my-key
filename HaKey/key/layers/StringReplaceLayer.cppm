@@ -19,15 +19,7 @@ namespace HaKey::Layers
     export class StringReplaceLayer : public BaseStringLayer
     {
     public:
-        StringReplaceLayer()
-        {
-            InitializeReplacements();
-            UpdateMaxBufferSize();
-        }
-    protected:
-        void InitializeReplacements()
-        {
-            replacements = {
+        StringReplaceLayer() : BaseStringLayer({
                 {"4vid", []()
                  { return "document.getElementsByTagName('video')[0].playbackRate = 3"; }},
                 {"4date",
@@ -48,14 +40,13 @@ namespace HaKey::Layers
                      const auto now = std::chrono::zoned_time(std::chrono::current_zone(), std::chrono::system_clock::now());
                      return std::format("{:%Y-%m-%d %H:%M}", now);
                  }}
-            };
-        }
+        }) {}
 
-    public:
         void OnKey(Core::KeyContext &context) override
         {
-            ProcessKey(context);
+            // Forward the trigger's release before emitting replacement taps.
             next(context);
+            ProcessKey(context);
         }
     };
 } // namespace HaKey::Layers
