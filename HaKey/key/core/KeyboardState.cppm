@@ -22,7 +22,11 @@ namespace HaKey::Core
         /// Find the press for a physical key or return presses.end() if absent.
         auto FindPress(KeyCode code)
         {
-            return std::ranges::find(presses, code, &KeyPress::source);
+            // The current key usually follows any held modifiers.
+            for (auto it = presses.end(); it != presses.begin();)
+                if ((--it)->source == code)
+                    return it;
+            return presses.end();
         }
 
         /// Clear references to this modifier press and return the next iterator after erasure.
@@ -34,6 +38,11 @@ namespace HaKey::Core
                 const auto mask = ModifierMask(press->source);
                 for (auto& other : presses)
                     other.consumed_modifiers &= ~mask;
+            }
+            if (press == presses.end() - 1)
+            {
+                presses.pop_back();
+                return presses.end();
             }
             return presses.erase(press);
         }

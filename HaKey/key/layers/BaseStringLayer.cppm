@@ -1,6 +1,8 @@
 module;
 
 #include <algorithm>
+#include <array>
+#include <climits>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -35,7 +37,8 @@ namespace HaKey::Layers
 
         std::optional<PendingReplacement> pending_replacement;
         std::string key_buffer;
-        std::string trigger_starts;
+        std::array<bool, UCHAR_MAX + 1> starts{};
+        std::array<bool, UCHAR_MAX + 1> ends{};
         std::size_t max_buffer_size = 0;
 
         const Replacements replacements;
@@ -82,7 +85,10 @@ namespace HaKey::Layers
                     if (trigger.size() < other.size())
                         CheckPair(trigger, other);
                 if (!trigger.empty())
-                    trigger_starts += trigger.front();
+                {
+                    starts[static_cast<unsigned char>(trigger.front())] = true;
+                    ends[static_cast<unsigned char>(trigger.back())] = true;
+                }
                 max_buffer_size = std::max(max_buffer_size, trigger.size());
             }
         }
@@ -117,7 +123,7 @@ namespace HaKey::Layers
             if (context.toggles.caps_lock && c >= 'a' && c <= 'z')
                 c = c - 'a' + 'A';
 
-            if (UpdateKeyBuffer(c))
+            if (UpdateKeyBuffer(c) && ends[static_cast<unsigned char>(c)])
                 pending_replacement = FindReplacement(context.key.code);
         }
 
@@ -135,9 +141,13 @@ namespace HaKey::Layers
         bool UpdateKeyBuffer(char c)
         {
             // Keep the suffix that could still start a trigger.
-            if (key_buffer.size() == max_buffer_size)
-                key_buffer.erase(0, key_buffer.find_first_of(trigger_starts, 1));
-            if (key_buffer.empty() && trigger_starts.find(c) == std::string::npos)
+            if (!key_buffer.empty() && key_buffer.size() == max_buffer_size)
+            {
+                auto suffix = std::find_if(key_buffer.begin() + 1, key_buffer.end(),
+                    [this](unsigned char ch) { return starts[ch]; });
+                key_buffer.erase(key_buffer.begin(), suffix);
+            }
+            if (key_buffer.empty() && !starts[static_cast<unsigned char>(c)])
                 return false;
 
             key_buffer.push_back(c);

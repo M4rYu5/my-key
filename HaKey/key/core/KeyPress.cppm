@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -49,22 +50,19 @@ namespace HaKey::Core
         /// Actions count as mappings even when they produce no key output.
         bool HasMapping() const
         {
-            return has_mapping;
+            return first.has_value();
         }
 
         bool HasMappedOutput(KeyCode code) const
         {
-            return code != KeyCode::NONE && (first.output == code
+            return first && code != KeyCode::NONE && (first->output == code
                 || std::ranges::find(rest, code, &Mapping::output) != rest.end());
         }
 
         void AddMapping(KeyCode output, RepeatAction action = {})
         {
-            if (!has_mapping)
-            {
-                first = {output, std::move(action)};
-                has_mapping = true;
-            }
+            if (!first)
+                first.emplace(output, std::move(action));
             else
                 rest.push_back({output, std::move(action)});
         }
@@ -72,8 +70,8 @@ namespace HaKey::Core
         /// Preserve binding order across held outputs and actions.
         void ForEachMapping(auto visit) const
         {
-            if (has_mapping)
-                visit(first.output, first.action);
+            if (first)
+                visit(first->output, first->action);
             for (const auto& mapping : rest)
                 visit(mapping.output, mapping.action);
         }
@@ -81,8 +79,8 @@ namespace HaKey::Core
         /// Drop ownership of each mapped output before calling release for it.
         void ReleaseOutputs(auto release)
         {
-            if (first.output != KeyCode::NONE)
-                release(std::exchange(first.output, KeyCode::NONE));
+            if (first && first->output != KeyCode::NONE)
+                release(std::exchange(first->output, KeyCode::NONE));
             for (auto& mapping : rest)
                 if (mapping.output != KeyCode::NONE)
                     release(std::exchange(mapping.output, KeyCode::NONE));
@@ -104,9 +102,9 @@ namespace HaKey::Core
         /// Return whether an unconsumed source or any mapped output is a modifier.
         bool HasActiveModifier() const
         {
-            if (!has_mapping)
+            if (!first)
                 return IsModifier(source);
-            return (owns_pass_through && IsModifier(source)) || IsModifier(first.output)
+            return (owns_pass_through && IsModifier(source)) || IsModifier(first->output)
                 || std::ranges::any_of(rest, IsModifier, &Mapping::output);
         }
 
@@ -124,8 +122,7 @@ namespace HaKey::Core
         };
 
         // One-shot actions consume repeats and release even with both fields empty.
-        bool has_mapping = false;
-        Mapping first;
+        std::optional<Mapping> first;
         std::vector<Mapping> rest;
     };
 }
