@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cstddef>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -13,6 +14,18 @@ import KeyState;
 
 namespace HaKey::System
 {
+    export class InjectionError : public std::runtime_error
+    {
+    public:
+        const std::size_t accepted;
+
+        explicit InjectionError(std::size_t count)
+            : std::runtime_error("SendInput failed to deliver keyboard events"), accepted(count) {}
+
+        // Forwarding the physical key after partial delivery could duplicate input.
+        bool ShouldPassThrough() const noexcept { return accepted == 0; }
+    };
+
     // Track accepted input separately from the dispatcher's intended output.
     // SendInput reports a count, so retry only the unaccepted suffix.
     export class InjectedKeys
@@ -32,15 +45,28 @@ namespace HaKey::System
         }
 
     public:
+        auto ForwardPhysical(const Core::Key& key, auto next_hook)
+        {
+            const auto result = next_hook();
+            // A forwarded press takes over the key, and a forwarded release ends it.
+            // If a downstream hook blocks either event, cleanup still owes the release.
+            if (result == 0)
+                std::erase(held, key.code);
+            return result;
+        }
+
         template<class Submit>
         void Send(std::span<const Core::Key> events, Submit submit)
         {
-            held.reserve(held.size() + events.size());
+            const auto total = events.size();
+            held.reserve(held.size() + total);
             while (!events.empty())
             {
                 const std::size_t accepted = submit(events);
-                if (!accepted || accepted > events.size())
-                    throw std::runtime_error("SendInput failed to deliver keyboard events");
+                if (!accepted)
+                    throw InjectionError(total - events.size());
+                if (accepted > events.size())
+                    throw std::runtime_error("SendInput reported more events than submitted");
                 for (const auto& event : events.first(accepted))
                     Record(event);
                 events = events.subspan(accepted);

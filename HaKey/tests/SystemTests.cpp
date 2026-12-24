@@ -36,6 +36,110 @@ void PartialInjection()
     Require(output.ReleaseAll([](auto) { return 0; }), "Attempted to release a key twice");
 }
 
+void EmptyInjection()
+{
+    System::InjectedKeys output;
+    output.Send({}, [](auto) -> std::size_t {
+        throw std::logic_error("Submitted an intentionally suppressed key");
+    });
+}
+
+void CompleteInjectionFailure()
+{
+    System::InjectedKeys output;
+    const Core::Key initial[] = {{LEFTCTRL, Down}};
+    output.Send(initial, [](auto batch) { return batch.size(); });
+
+    const Core::Key keys[] = {{J, Down}};
+    int calls = 0;
+    try
+    {
+        output.Send(keys, [&](auto) {
+            Require(++calls == 1, "Retried injection without progress");
+            return 0;
+        });
+    }
+    catch (const System::InjectionError& error)
+    {
+        Require(error.accepted == 0, "Counted events from a previous batch");
+        Require(error.ShouldPassThrough(), "Dropped physical key after complete injection failure");
+        return;
+    }
+    throw std::logic_error("Complete injection failure was not reported");
+}
+
+void ForwardedReleaseAfterInjectionFailure()
+{
+    System::InjectedKeys output;
+    const Core::Key initial[] = {{LEFTCTRL, Down}, {J, Down}};
+    output.Send(initial, [](auto batch) { return batch.size(); });
+    const Core::Key release[] = {{J, Up}};
+    try
+    {
+        output.Send(release, [](auto) { return 0; });
+        throw std::logic_error("Failed release was not reported");
+    }
+    catch (const System::InjectionError& error)
+    {
+        Require(error.ShouldPassThrough(), "Expected to forward the physical release");
+        Require(output.ForwardPhysical(release[0], [] { return 0; }) == 0, "Release was blocked");
+    }
+
+    std::vector<KeyCode> attempted;
+    Require(output.ReleaseAll([&](auto batch) {
+        attempted.push_back(batch.front().code);
+        return 1;
+    }), "Cleanup failed");
+    Require(attempted == std::vector<KeyCode>{LEFTCTRL}, "Cleanup repeated the forwarded release");
+}
+
+void ForwardedPhysicalPress()
+{
+    System::InjectedKeys output;
+    const Core::Key initial[] = {{LEFTCTRL, Down}, {LEFT, Down}};
+    output.Send(initial, [](auto batch) { return batch.size(); });
+    Require(output.ForwardPhysical({LEFT, Down}, [] { return 0; }) == 0, "Physical press was blocked");
+
+    std::vector<KeyCode> attempted;
+    Require(output.ReleaseAll([&](auto batch) {
+        attempted.push_back(batch.front().code);
+        return 1;
+    }), "Cleanup failed");
+    Require(attempted == std::vector<KeyCode>{LEFTCTRL}, "Cleanup should release only the injected modifier");
+}
+
+void BlockedPhysicalPress()
+{
+    System::InjectedKeys output;
+    const Core::Key initial[] = {{LEFT, Down}};
+    output.Send(initial, [](auto batch) { return batch.size(); });
+    Require(output.ForwardPhysical({LEFT, Down}, [] { return 1; }) == 1, "Lost downstream hook result");
+
+    int releases = 0;
+    Require(output.ReleaseAll([&](auto batch) {
+        Require(batch.front().Is(LEFT) && batch.front().IsUp(), "Unexpected cleanup event");
+        ++releases;
+        return 1;
+    }), "Cleanup failed");
+    Require(releases == 1, "Blocked press should leave the injected key held");
+}
+
+void BlockedPhysicalRelease()
+{
+    System::InjectedKeys output;
+    const Core::Key initial[] = {{J, Down}};
+    output.Send(initial, [](auto batch) { return batch.size(); });
+    Require(output.ForwardPhysical({J, Up}, [] { return 1; }) == 1, "Lost downstream hook result");
+    Require(output.ForwardPhysical({X, Down}, [] { return 0; }) == 0, "Physical press was blocked");
+
+    std::vector<KeyCode> attempted;
+    Require(output.ReleaseAll([&](auto batch) {
+        attempted.push_back(batch.front().code);
+        return 1;
+    }), "Cleanup failed");
+    Require(attempted == std::vector<KeyCode>{J}, "Expected only the blocked release to need cleanup");
+}
+
 void ExcessInjectionCount()
 {
     System::InjectedKeys output;
@@ -43,6 +147,10 @@ void ExcessInjectionCount()
     try
     {
         output.Send(keys, [](auto batch) { return batch.size() + 1; });
+    }
+    catch (const System::InjectionError&)
+    {
+        throw std::logic_error("Invalid count treated as a known delivery count");
     }
     catch (const std::runtime_error&)
     {
@@ -63,15 +171,17 @@ void FailedInjection()
     try
     {
         output.Send(keys, [&](auto) {
-            Require(++calls <= 2, "Retried injection without progress");
-            return calls == 1 ? 2 : 0;
+            Require(++calls <= 3, "Retried injection without progress");
+            return calls <= 2 ? 1 : 0;
         });
     }
-    catch (const std::runtime_error&)
+    catch (const System::InjectionError& error)
     {
+        Require(error.accepted == 2, "Expected cumulative delivery across retries");
+        Require(!error.ShouldPassThrough(), "Passed physical key through after partial injection");
         failed = true;
     }
-    Require(failed && calls == 2, "Injection failure was not reported");
+    Require(failed && calls == 3, "Injection failure was not reported");
 
     std::vector<KeyCode> attempted;
     const bool released = output.ReleaseAll([&](auto batch) {

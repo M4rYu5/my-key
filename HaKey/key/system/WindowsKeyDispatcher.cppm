@@ -28,36 +28,54 @@ namespace HaKey::System
 		// Windows invokes a low-level keyboard hook on the thread that installed it.
 		inline static thread_local KeyboardHook* active = nullptr;
 		const std::function<void(Core::Key)>& on_key;
+		InjectedKeys& injected_keys;
 		HHOOK handle;
 		std::exception_ptr failure;
 
+		void StopOnFailure() noexcept
+		{
+			// Return through the native callback before reporting the failure.
+			failure = std::current_exception();
+			PostQuitMessage(1);
+		}
+
 		static LRESULT CALLBACK KeyboardProc(int code, WPARAM message, LPARAM data)
 		{
-			if (code != HC_ACTION || !active || active->failure)
-				return CallNextHookEx(nullptr, code, message, data);
+			const auto next_hook = [=] { return CallNextHookEx(nullptr, code, message, data); };
+			if (code != HC_ACTION || !active)
+				return next_hook();
 
 			const auto& event = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
 			const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
 			const bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
 			// Pass injected events through so SendInput cannot trigger another mapping.
 			if ((event.flags & LLKHF_INJECTED) || (!down && !up))
-				return CallNextHookEx(nullptr, code, message, data);
+				return next_hook();
+
+			const Core::Key physical(static_cast<KeyCode>(event.vkCode), down ? KeyState::Down : KeyState::Up);
+			if (active->failure)
+				return active->injected_keys.ForwardPhysical(physical, next_hook);
 
 			try
 			{
-				active->on_key({static_cast<KeyCode>(event.vkCode), down ? KeyState::Down : KeyState::Up});
+				active->on_key(physical);
+			}
+			catch (const InjectionError& error)
+			{
+				active->StopOnFailure();
+				if (error.ShouldPassThrough())
+					return active->injected_keys.ForwardPhysical(physical, next_hook);
 			}
 			catch (...)
 			{
-				// Return through the native callback before reporting the failure.
-				active->failure = std::current_exception();
-				PostQuitMessage(1);
+				active->StopOnFailure();
 			}
 			return 1;
 		}
 
 	public:
-		explicit KeyboardHook(const std::function<void(Core::Key)>& callback) : on_key(callback)
+		KeyboardHook(const std::function<void(Core::Key)>& callback, InjectedKeys& keys)
+			: on_key(callback), injected_keys(keys)
 		{
 			if (active)
 				throw std::logic_error("A keyboard hook is already active on this thread");
@@ -113,7 +131,7 @@ namespace HaKey::System
 			constexpr auto release_error = "SendInput could not release all injected keys";
 			try
 			{
-				KeyboardHook hook(on_key);
+				KeyboardHook hook(on_key, injected_keys);
 				hook.Run();
 			}
 			catch (...)
