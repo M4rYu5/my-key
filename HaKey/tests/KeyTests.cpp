@@ -112,7 +112,7 @@ void MappedOutputOwnership()
     context.Reset({J, Up});
     context.output.ReplayMapping(context.key);
     Keyboard::Check(context.result.keys, {});
-    context.keyboard.EndEvent(context.key);
+    context.output.EndEvent(context.key);
 
     context.Reset({LEFT, Up});
     context.output.SendPassThrough(context.key, context.IsFirstDown());
@@ -134,7 +134,7 @@ void MappedActionUsesCurrentOwnership()
     context.Reset({D, Up});
     context.output.ReplayMapping(context.key);
     Keyboard::Check(context.result.keys, {{LEFTCTRL, Up}});
-    context.keyboard.EndEvent(context.key);
+    context.output.EndEvent(context.key);
 
     context.Reset({Q, Repeat});
     context.output.ReplayMapping(context.key);
@@ -862,6 +862,81 @@ void RecoverOutputOwnership()
     k.Recover({W, F9}, {});
     k.Expect(W, Up, {});
     k.Expect(F9, Up, {{F9, Up}});
+}
+
+void RecoverMappedHotKeyOutput()
+{
+    struct Layer : Layers::BaseHotKeyLayer
+    {
+        Layer()
+        {
+            RegisterHotKey(F1).Map(J, RIGHTSHIFT);
+            RegisterHotKey(RIGHTSHIFT);
+        }
+    };
+
+    for (bool mapping_still_held : {false, true})
+    {
+        KeyDispatcher dispatcher(std::make_unique<Layer>());
+        Keyboard::Check(dispatcher.Process({F1, Down}), {});
+        Keyboard::Check(dispatcher.Process({J, Down}), {{RIGHTSHIFT, Down}});
+        const KeyCode only_shift[] = {RIGHTSHIFT};
+        const KeyCode both_owners[] = {J, RIGHTSHIFT};
+        Keyboard::Check(dispatcher.Reconcile(mapping_still_held
+            ? std::span<const KeyCode>(both_owners) : std::span<const KeyCode>(only_shift)), {});
+
+        if (mapping_still_held)
+        {
+            Keyboard::Check(dispatcher.Process({RIGHTSHIFT, Up}), {});
+            Keyboard::Check(dispatcher.Process({J, Up}), {{RIGHTSHIFT, Up}});
+        }
+        else
+            Keyboard::Check(dispatcher.Process({RIGHTSHIFT, Up}), {{RIGHTSHIFT, Up}});
+
+        Keyboard::Check(dispatcher.Reconcile({}), {});
+    }
+}
+
+void MappedModifierSource()
+{
+    struct Layer : Layers::BaseHotKeyLayer
+    {
+        explicit Layer(KeyCode output) { RegisterHotKey(F1).Map(LEFTCTRL, output); }
+    };
+
+    for (auto output : {A, RIGHTSHIFT})
+    {
+        KeyDispatcher dispatcher(std::make_unique<Layer>(output));
+        Keyboard::Check(dispatcher.Process({F1, Down}), {});
+        Keyboard::Check(dispatcher.Process({LEFTCTRL, Down}), {{output, Down}});
+        Keyboard::Check(dispatcher.Process({LEFTCTRL, Down}), {{output, Repeat}});
+        Keyboard::Check(dispatcher.Process({X, Down}), {{X, Down}});
+        Keyboard::Check(dispatcher.Process({X, Up}), {{X, Up}});
+        Keyboard::Check(dispatcher.Process({LEFTCTRL, Up}), {{output, Up}});
+        Keyboard::Check(dispatcher.Process({F1, Up}), {});
+    }
+}
+
+void MappedModifierAllowsHotstring()
+{
+    struct Layer : Layers::BaseHotKeyLayer
+    {
+        Layer() { RegisterHotKey(F1).Map(LEFTCTRL, A); }
+    };
+    KeyDispatcher dispatcher(std::make_unique<Layer>(), std::make_unique<Layers::StringReplaceLayer>());
+    dispatcher.Process({F1, Down});
+    dispatcher.Process({LEFTCTRL, Down});
+    for (auto code : {N_4, V, I})
+    {
+        dispatcher.Process({code, Down});
+        dispatcher.Process({code, Up});
+    }
+    dispatcher.Process({D, Down});
+    const auto& events = dispatcher.Process({D, Up});
+    if (events.size() <= 1 || !events[1].Is(BACKSPACE) || !events[1].IsDown())
+        throw std::runtime_error("A consumed Ctrl prevented hotstring expansion");
+    Keyboard::Check(dispatcher.Process({LEFTCTRL, Up}), {{A, Up}});
+    Keyboard::Check(dispatcher.Process({F1, Up}), {});
 }
 
 static void ExpectTriggerCollision(const std::string& first, const std::string& second, auto construct)

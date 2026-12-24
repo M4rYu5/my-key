@@ -52,6 +52,22 @@ namespace HaKey::Core
             return *press;
         }
 
+        /// Remove a released key after all layers have handled it.
+        void ReleasePress(const Key& key, auto on_release)
+        {
+            if (!key.IsUp())
+                return;
+
+            const auto press = FindPress(key.code);
+            if (press != presses.end())
+            {
+                // A suppressed release can still end ownership adopted during recovery.
+                if (press->owns_pass_through)
+                    press->ReleasePassThrough(on_release);
+                ErasePress(press);
+            }
+        }
+
     public:
         /// Start with no tracked presses.
         KeyboardState()
@@ -95,17 +111,6 @@ namespace HaKey::Core
             return was_down;
         }
 
-        /// Remove a released key after all layers have handled it.
-        void EndEvent(const Key& key)
-        {
-            if (!key.IsUp())
-                return;
-
-            const auto press = FindPress(key.code);
-            if (press != presses.end())
-                ErasePress(press);
-        }
-
         /// Prevent standalone taps for both keys and record any consumed modifier.
         void MarkHotKeyUsed(KeyCode source, KeyCode hotkey)
         {
@@ -125,7 +130,11 @@ namespace HaKey::Core
         void SuppressModifier(KeyCode code)
         {
             if (IsModifier(code))
-                RequirePress(code).modifier_suppressed = true;
+            {
+                auto& press = RequirePress(code);
+                if (!press.HasMapping())
+                    press.modifier_suppressed = true;
+            }
         }
 
         /// Mark the suppressed modifiers used by this source and visit them in press order.

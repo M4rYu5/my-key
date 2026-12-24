@@ -94,7 +94,7 @@ namespace HaKey
 				context.SuppressKey();
 
 			next(context);
-			context.keyboard.EndEvent(context.key);
+			context.output.EndEvent(context.key);
 		}
 
 		static void update_lock(const Core::Key& event, bool& held, bool& enabled)

@@ -90,6 +90,12 @@ namespace HaKey::Core
             return true;
         }
 
+        /// Release unshared output even if a layer suppressed the key-up event.
+        void EndEvent(const Key& key)
+        {
+            keyboard.ReleasePress(key, [this](KeyCode code) { ReleaseOutputIfUnused(code); });
+        }
+
         /// Forward the original key event while respecting shared output ownership.
         void SendPassThrough(const Key& key, bool first_down)
         {
