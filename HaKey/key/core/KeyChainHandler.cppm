@@ -1,6 +1,8 @@
 module;
 
 #include <memory>
+#include <string>
+#include <vector>
 
 export module Core:KeyChainHandler;
 
@@ -17,6 +19,14 @@ namespace HaKey::Core {
 	protected:
 		/// Return whether this layer treats the key as a hotkey.
 		virtual bool IsHotKey(KeyCode) const { return false; }
+
+		virtual void CheckAndAppendTriggers(std::vector<const std::string*>&) const {}
+
+		void ValidateHotstrings() const {
+			std::vector<const std::string*> triggers;
+			for (auto* layer = _next.get(); layer; layer = layer->_next.get())
+				layer->CheckAndAppendTriggers(triggers);
+		}
 
 		/// Query the layers during recovery without replaying missed key presses.
 		bool HasHotKey(KeyCode code) const {

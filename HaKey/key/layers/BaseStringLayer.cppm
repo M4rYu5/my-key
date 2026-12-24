@@ -3,10 +3,13 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 export module Layers:BaseStringLayer;
 
@@ -37,11 +40,47 @@ namespace HaKey::Layers
 
         const Replacements replacements;
 
+        static void CheckPair(const std::string& first, const std::string& second)
+        {
+            if (first.find(second) != std::string::npos || second.find(first) != std::string::npos)
+                RejectCollision(first, second);
+        }
+
+        void CheckAndAppendTriggers(std::vector<const std::string*>& triggers) const final
+        {
+            // The constructor already checked pairs within this layer.
+            for (const auto& [trigger, replacement] : replacements)
+                for (const auto* other : triggers)
+                    CheckPair(trigger, *other);
+            for (const auto& [trigger, replacement] : replacements)
+                triggers.push_back(&trigger);
+        }
+
+        [[noreturn]] static void RejectCollision(const std::string& first, const std::string& second)
+        {
+            throw std::invalid_argument("Conflicting hotstring triggers: '" + first + "' and '" + second + "'");
+        }
+
+        static Replacements MakeReplacements(std::initializer_list<Replacements::value_type> entries)
+        {
+            Replacements result;
+            for (const auto& entry : entries)
+                if (!result.insert(entry).second)
+                    RejectCollision(entry.first, entry.first);
+            return result;
+        }
+
     protected:
+        BaseStringLayer(std::initializer_list<Replacements::value_type> entries)
+            : BaseStringLayer(MakeReplacements(entries)) {}
+
         explicit BaseStringLayer(Replacements entries) : replacements(std::move(entries))
         {
             for (const auto& [trigger, replacement] : replacements)
             {
+                for (const auto& [other, action] : replacements)
+                    if (trigger.size() < other.size())
+                        CheckPair(trigger, other);
                 if (!trigger.empty())
                     trigger_starts += trigger.front();
                 max_buffer_size = std::max(max_buffer_size, trigger.size());

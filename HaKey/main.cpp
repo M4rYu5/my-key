@@ -14,10 +14,9 @@ int main(int argc, char *[])
     }
 #endif
 
-    auto dispatcher = HaKey::MakeDefaultDispatcher();
-
     try
     {
+        auto dispatcher = HaKey::MakeDefaultDispatcher();
         dispatcher.Listen();
     }
     catch (const std::exception &error)

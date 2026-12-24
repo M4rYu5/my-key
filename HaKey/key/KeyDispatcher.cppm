@@ -25,6 +25,7 @@ namespace HaKey
 		explicit KeyDispatcher(std::unique_ptr<Layer>... layers)
 		{
 			(Add(std::move(layers)), ...);
+			ValidateHotstrings();
 			// Queue the trigger's release before string replacement appends its taps.
 			Add(std::make_unique<Layers::PropagateKey>());
 		}

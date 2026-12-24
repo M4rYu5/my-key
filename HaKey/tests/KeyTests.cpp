@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #if LINUX
@@ -861,4 +862,60 @@ void RecoverOutputOwnership()
     k.Recover({W, F9}, {});
     k.Expect(W, Up, {});
     k.Expect(F9, Up, {{F9, Up}});
+}
+
+static void ExpectTriggerCollision(const std::string& first, const std::string& second, auto construct)
+{
+    try
+    {
+        construct();
+    }
+    catch (const std::invalid_argument& error)
+    {
+        const std::string message = error.what();
+        const auto first_pos = message.find("'" + first + "'");
+        if (first_pos == std::string::npos ||
+            message.find("'" + second + "'", first == second ? first_pos + 1 : 0) == std::string::npos)
+            throw std::runtime_error("The error did not name both conflicting triggers: " + message);
+        return;
+    }
+    throw std::runtime_error("Accepted conflicting triggers: " + first + ", " + second);
+}
+
+void OverlappingHotstrings()
+{
+    struct Layer : Layers::BaseStringLayer
+    {
+        Layer(const char* first, const char* second)
+            : BaseStringLayer({{first, [] { return "x"; }}, {second, [] { return "y"; }}}) {}
+
+        void OnKey(Core::KeyContext&) override {}
+    };
+
+    for (auto pair : {std::pair{"ab", "abc"}, {"abc", "bc"}, {"abcde", "bcd"}, {"abc", "abc"}})
+        ExpectTriggerCollision(pair.first, pair.second, [&] { Layer layer(pair.first, pair.second); });
+    Layer layer("abc", "abd");
+}
+
+void CrossLayerHotstringCollisions()
+{
+    struct Layer : Layers::BaseStringLayer
+    {
+        explicit Layer(const char* trigger) : BaseStringLayer({{trigger, [] { return "x"; }}}) {}
+
+        void OnKey(Core::KeyContext& context) override
+        {
+            next(context);
+            ProcessKey(context);
+        }
+    };
+
+    auto construct = [](const char* first, const char* second) {
+        KeyDispatcher dispatcher(std::make_unique<Layer>(first),
+                                 std::make_unique<Layers::HomeRowNavigation>(),
+                                 std::make_unique<Layer>(second));
+    };
+    for (auto pair : {std::pair{"abc", "bc"}, {"ab", "abc"}, {"abcde", "bcd"}, {"abc", "abc"}})
+        ExpectTriggerCollision(pair.first, pair.second, [&] { construct(pair.first, pair.second); });
+    construct("abc", "abd");
 }
