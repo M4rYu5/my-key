@@ -10,6 +10,11 @@ namespace HaKey::Core {
 	public:
 		KeyCode code;
 		KeyState state;
+#if WINDOWS
+		unsigned short scan_code = 0;
+		bool extended = false;
+		bool physical = false;
+#endif
 
 
 		Key(KeyCode code = KeyCode::NONE, KeyState state = KeyState::Up){
@@ -25,22 +30,22 @@ namespace HaKey::Core {
 		}
 
 		
-        inline bool Is(KeyCode key)
+        inline bool Is(KeyCode key) const
         {
             return code == key;
         }
 
-        inline bool IsUp()
+        inline bool IsUp() const
         {
             return state == KeyState::Up;
         }
 
-		inline bool IsDown()
+		inline bool IsDown() const
         {
             return state == KeyState::Down;
         }
 
-        inline bool IsDownOrRepeat()
+        inline bool IsDownOrRepeat() const
         {
             return state == KeyState::Down || state == KeyState::Repeat;
         }

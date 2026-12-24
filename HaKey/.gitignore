@@ -2,3 +2,4 @@
 out
 CMakeFiles
 cmake_install.cmake
+.codex/environments/

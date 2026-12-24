@@ -4,4 +4,5 @@ export import :Key;
 export import :KeyResult;
 export import :KeyChainHandler;
 export import :KeyContext;
-export import :KeyShare;
+export import :KeyboardState;
+export import :KeyOutput;

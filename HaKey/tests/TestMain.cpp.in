@@ -1,0 +1,41 @@
+#include <exception>
+#include <iostream>
+#include <string_view>
+
+@declarations@
+struct TestCase
+{
+    std::string_view name;
+    void (*run)();
+};
+
+constexpr TestCase cases[] = {
+@cases@};
+
+int main(int argc, char** argv)
+{
+    if (argc != 2)
+    {
+        std::cerr << "Usage: @target@ <case>\n";
+        return 1;
+    }
+
+    const std::string_view test = argv[1];
+    try
+    {
+        for (const auto& entry : cases)
+        {
+            if (test == entry.name)
+            {
+                entry.run();
+                return 0;
+            }
+        }
+        std::cerr << "Unknown test: " << test << '\n';
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << test << ": " << error.what() << '\n';
+    }
+    return 1;
+}

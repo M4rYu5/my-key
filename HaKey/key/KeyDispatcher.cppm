@@ -1,64 +1,121 @@
 module;
 
 #include <memory>
-
+#include <span>
+#include <utility>
+#include <vector>
 
 export module KeyDispatcher;
 
 import Core;
+import KeyCode;
 import System;
 import Layers;
 
 namespace HaKey
 {
-
 	export class KeyDispatcher : public Core::KeyChainHandler
 	{
-	private:
-		std::unique_ptr<System::ISystemKeyDispatcher> _dispatcher = nullptr;
-		Core::KeyContext context = Core::KeyContext();
+		Core::KeyContext context;
+		bool caps_lock_down = false;
+		bool num_lock_down = false;
 
 	public:
+		template<class... Layer>
+		explicit KeyDispatcher(std::unique_ptr<Layer>... layers)
+		{
+			(Add(std::move(layers)), ...);
+			ValidateHotstrings();
+			// Queue the trigger's release before string replacement appends its taps.
+			Add(std::make_unique<Layers::PropagateKey>());
+		}
+
+		/// The returned events remain valid until the next Process, Reconcile or Reset.
+		const std::vector<Core::Key>& Process(Core::Key key)
+		{
+			context.Reset(key);
+			OnKey(context);
+			return finish_output();
+		}
+
+		/// Return corrective events after dropped input using a snapshot of all held keys.
+		const std::vector<Core::Key>& Reconcile(std::span<const KeyCode> physical)
+		{
+			Core::KeyChainHandler::Reset();
+			context.result.Clear();
+			context.output.Reconcile(physical,
+				[this](KeyCode code) { return HasHotKey(code); });
+			return finish_output();
+		}
+
+		/// Run the blocking keyboard event loop and send processed keys to the system.
 		void Listen()
 		{
-			// propagate keys that are pressed in combination with HotKeys, keeping modifiers
-			Add(std::make_unique<Layers::PropagateKey>());
+			struct ResetOnExit
+			{
+				KeyDispatcher& owner;
+				~ResetOnExit() { owner.Reset(); }
+			} session{*this};
 
-			// init system dispatcher
 #if LINUX
-			_dispatcher = std::make_unique<System::LinuxKeyDispatcher>(
-				[this](Core::Key key) { this->KeyHandler(key); },
-				[this]() { Reset(); });
-			_dispatcher->Listen();
+			std::vector<KeyCode> output_keys;
+			CollectOutputKeys(output_keys);
+			System::LinuxKeyDispatcher dispatcher(
+				[this, &dispatcher](Core::Key key) { dispatcher.Send(Process(key)); },
+				[this] { Reset(); },
+				[this, &dispatcher](std::span<const KeyCode> keys) { dispatcher.Send(Reconcile(keys)); },
+				context.toggles, output_keys);
+#elif WINDOWS
+			System::WindowsKeyDispatcher dispatcher([this, &dispatcher](Core::Key key) {
+				context.toggles = System::WindowsKeyDispatcher::ReadToggles();
+				dispatcher.Send(Process(key));
+			});
 #endif
-#if WINDOWS
-			_dispatcher = std::make_unique<System::WindowsKeyDispatcher>([this](Core::Key key) { this->KeyHandler(key); });
-			_dispatcher->Listen();
+#if LINUX || WINDOWS
+			dispatcher.Listen();
 #endif
 		}
 
+		/// Forget held keys and layer state. A new device may not report both lock LEDs.
 		void Reset() override
 		{
-			context = Core::KeyContext();
+			context.Reset();
+			caps_lock_down = false;
+			num_lock_down = false;
 			Core::KeyChainHandler::Reset();
 		}
 
 	private:
-		void KeyHandler(Core::Key key)
+		using Core::KeyChainHandler::Add;
+
+		void OnKey(Core::KeyContext& context) override
 		{
-			context.Reset(key);
-			context.state.OnEarlyKeyEvent(key);
+			if (context.WasKeyDown() && context.output.ReplayMapping(context.key))
+				context.SuppressKey();
 
-			OnKey(context);
-
-			_dispatcher->Send(context.result.keys);
-			context.state.OnLateKeyEvent(key);
-		}
-
-		void OnKey(Core::KeyContext &context) override
-		{
 			next(context);
+			context.output.EndEvent(context.key);
 		}
 
+		static void update_lock(const Core::Key& event, bool& held, bool& enabled)
+		{
+			// Windows reports repeats as additional downs.
+			if (event.IsDown() && !held)
+				enabled = !enabled;
+			held = !event.IsUp();
+		}
+
+		const std::vector<Core::Key>& finish_output()
+		{
+			// Predict from emitted keys until the platform reports its updated state.
+			for (const auto& event : context.result.keys)
+			{
+				if (event.Is(KeyCode::CAPSLOCK))
+					update_lock(event, caps_lock_down, context.toggles.caps_lock);
+				else if (event.Is(KeyCode::NUMLOCK))
+					update_lock(event, num_lock_down, context.toggles.num_lock);
+			}
+			return context.result.keys;
+		}
 	};
-} // HaKey namespace
+}

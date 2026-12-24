@@ -1,88 +1,52 @@
-module;
-
-#include <memory>
-#include <unordered_set>
-
 export module Layers:HomeRowNavigation;
 
 import :BaseHotKeyLayer;
-import Core;
 import KeyCode;
-import KeyState;
 
 namespace HaKey::Layers
 {
-    namespace Core = HaKey::Core;
-
     export class HomeRowNavigation : public BaseHotKeyLayer
     {
     public:
-        void OnKey(Core::KeyContext& context) override
+        HomeRowNavigation()
         {
-            // update
-            HotKeyUpdate(context, KeyCode::CAPSLOCK);
-
-            if (!context.key.Is(KeyCode::CAPSLOCK) && context.state.IsKeyDown(KeyCode::CAPSLOCK)){
-                KeySwap(context);
-            }
-
-            // propagate
-            next(context);
-        }
-
-    private:
-        inline void KeySwap(Core::KeyContext& context)
-        {
-            Core::Key& key = context.key;
-            Core::KeyResult& result = context.result;
+            auto& caps = RegisterHotKey(KeyCode::CAPSLOCK);
 
             // CAPSLOCK & s::LShift
-            if (key.Is(KeyCode::S))
-                Send(KeyCode::LEFTSHIFT, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::S, KeyCode::LEFTSHIFT);
 
             // CAPSLOCK & d::LControl
-            if (key.Is(KeyCode::D))
-                Send(KeyCode::LEFTCTRL, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::D, KeyCode::LEFTCTRL);
 
             // CAPSLOCK & f::LAlt
-            if (key.Is(KeyCode::F))
-                Send(KeyCode::LEFTALT, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::F, KeyCode::LEFTALT);
 
             // CAPSLOCK & j::Left
-            if (key.Is(KeyCode::J))
-                Send(KeyCode::LEFT, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::J, KeyCode::LEFT);
 
             // CAPSLOCK & k::Down
-            if (key.Is(KeyCode::K))
-                Send(KeyCode::DOWN, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::K, KeyCode::DOWN);
 
             // CAPSLOCK & l::Right
-            if (key.Is(KeyCode::L))
-                Send(KeyCode::RIGHT, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::L, KeyCode::RIGHT);
 
             // CAPSLOCK & i::Up
-            if (key.Is(KeyCode::I))
-                Send(KeyCode::UP, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::I, KeyCode::UP);
 
             // CAPSLOCK & ;::End
-            if (key.Is(KeyCode::SEMICOLON))
-                Send(KeyCode::END, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::SEMICOLON, KeyCode::END);
 
             // CAPSLOCK & h::Home
-            if (key.Is(KeyCode::H))
-                Send(KeyCode::HOME, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::H, KeyCode::HOME);
 
             // CAPSLOCK & o::Delete
-            if (key.Is(KeyCode::O))
-                Send(KeyCode::DELETE, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::O, KeyCode::DELETE);
 
             // often I press CapsLock and Space, after End hotkey (caps + ;),
             // which will keep the CapsLock ON after relese,
             // this will prevent this behaviour
             // CAPSLOCK & SPACE::SPACE
-            if (key.Is(KeyCode::SPACE))
-                Send(KeyCode::SPACE, key.state, context, KeyCode::CAPSLOCK);
+            caps.Map(KeyCode::SPACE, KeyCode::SPACE);
         }
-
     };
 } // namespace HaKey::Layers

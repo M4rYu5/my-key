@@ -14,6 +14,11 @@ export module KeyCode;
 
 namespace HaKey
 {
+#if WINDOWS
+	// This bit distinguishes keys that share a Windows virtual-key code.
+	export constexpr unsigned WindowsKeyVariant = 0x100;
+#endif
+
 	export enum KeyCode 
 #if LINUX
 	: __u16  
@@ -112,8 +117,7 @@ namespace HaKey
 		F11 = PLATFORM_VALUE(87, VK_F11),
 		F12 = PLATFORM_VALUE(88, VK_F12),
 		
-		// Windows doesn't differentiate between Keypad Enter and Enter through KeyCode alone.
-		KP_ENTER = PLATFORM_VALUE(96, VK_RETURN),
+		KP_ENTER = PLATFORM_VALUE(96, VK_RETURN | WindowsKeyVariant),
 		RIGHTCTRL = PLATFORM_VALUE(97, VK_RCONTROL),
 		KP_SLASH = PLATFORM_VALUE(98, VK_DIVIDE),
 		// print screen
@@ -147,6 +151,8 @@ namespace HaKey
 
 		//KP_COMMA = PLATFORM_VALUE(121, ), // no equivalent in windows
 
+		LEFTMETA = PLATFORM_VALUE(125, VK_LWIN),
+		RIGHTMETA = PLATFORM_VALUE(126, VK_RWIN),
 		MENU = PLATFORM_VALUE(139, VK_APPS),
 		CALC = PLATFORM_VALUE(140, VK_LAUNCH_APP2),
 		SLEEP = PLATFORM_VALUE(142, VK_SLEEP),
