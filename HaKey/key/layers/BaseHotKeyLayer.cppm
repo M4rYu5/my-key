@@ -87,6 +87,7 @@ namespace HaKey::Layers
                 GetOrCreateMapping(source) = {KeyCode::NONE, std::move(action), repeat};
             }
 
+            /// Tap the key with an optional modifier on the initial press and, by default, each repeat.
             void MapTap(KeyCode source, KeyCode code, KeyCode modifier = KeyCode::NONE, bool repeat = true)
             {
                 MapAction(source, [code, modifier](const Core::KeyOutput& output)

@@ -15,30 +15,7 @@ It supports Linux and Windows. macOS support is not planned.
   - [StringReplaceLayer.cppm](key/layers/StringReplaceLayer.cppm) provides
     hotstring replacements.
 
-Each layer registers its hotkeys in its constructor.
-Registering the same hotkey again within a layer returns the existing binding.
-Keep it by reference with `auto&`. Mapping the same source key again replaces
-its previous mapping in that binding.
-
-```cpp
-auto& caps = RegisterHotKey(KeyCode::CAPSLOCK);
-caps.Map(KeyCode::G, KeyCode::DELETE);
-caps.MapTap(KeyCode::Q, KeyCode::PAUSE, KeyCode::LEFTCTRL, false);
-```
-
-`Map` holds the output until the source key is released.
-`MapAction` runs a callback that takes `const Core::KeyOutput&` and can use
-`Send`, `Tap` or `Type`. `MapTap` taps the output with an optional modifier.
-Actions and taps repeat by default.
-Passing `false` disables repeats for Ctrl+Break above.
-When several bindings match the same press, held outputs and actions run in
-layer and registration order. Repeats preserve that order and skip one-shot
-actions. Modifiers that selected a binding stay suppressed for that source
-key's repeats until you release them.
-[BaseHotKeyLayer](key/layers/BaseHotKeyLayer.cppm) sends a single tap when an
-unused hotkey is released, even when layers share it.
-
-Linux device selection is configurable as described below.
+See [BaseHotKeyLayer.cppm](key/layers/BaseHotKeyLayer.cppm) for the hotkey API.
 
 ## Build and run
 
