@@ -17,8 +17,8 @@ namespace HaKey {
 	{
 		Up = 0,
 		Down = 1,
-		/// @brief Windows doesn't support Repeating chanracters.
-		Repeat = PLATFORM_VALUE(2, 1) // windows doesn't differentiate between down and repeat
+		/// Windows reports repeats as additional key-down events.
+		Repeat = PLATFORM_VALUE(2, 1)
 	};
 
 }

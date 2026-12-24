@@ -48,6 +48,22 @@ struct Keyboard
     }
 };
 
+void HeldKeyOutput()
+{
+    Core::KeyboardState keyboard;
+    Core::KeyResult result;
+    Core::KeyOutput output{keyboard, result};
+    keyboard.BeginEvent({J, Down});
+    keyboard.AddMappedKey(J, LEFT, result);
+    result.Clear();
+
+    output.Send(LEFT, Up);
+    if (output.Tap(LEFT))
+        throw std::runtime_error("Tapped an output held by a mapping");
+    output.Type(LEFT);
+    Keyboard::Check(result.keys, {{LEFT, Repeat}});
+}
+
 void BareDispatcher()
 {
     KeyDispatcher dispatcher;

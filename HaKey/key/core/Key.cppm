@@ -25,22 +25,22 @@ namespace HaKey::Core {
 		}
 
 		
-        inline bool Is(KeyCode key)
+        inline bool Is(KeyCode key) const
         {
             return code == key;
         }
 
-        inline bool IsUp()
+        inline bool IsUp() const
         {
             return state == KeyState::Up;
         }
 
-		inline bool IsDown()
+		inline bool IsDown() const
         {
             return state == KeyState::Down;
         }
 
-        inline bool IsDownOrRepeat()
+        inline bool IsDownOrRepeat() const
         {
             return state == KeyState::Down || state == KeyState::Repeat;
         }

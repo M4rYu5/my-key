@@ -54,7 +54,7 @@ device access or elevated privileges.
 ctest --test-dir out/build/linux-debug --output-on-failure
 ```
 
-Run one case with `ctest --test-dir out/build/linux-debug -R '^BareDispatcher$'`.
+Run one case with `ctest --test-dir out/build/linux-debug -R '^HeldKeyOutput$'`.
 In VS Code, select the debug preset in CMake Tools, run **CMake: Configure**,
 build the tests and refresh Test Explorer. CMake supplies the source line for
 each case so the editor can show the Run Test icon beside the function.
