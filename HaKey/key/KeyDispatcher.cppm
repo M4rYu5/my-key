@@ -1,6 +1,7 @@
 module;
 
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -28,11 +29,21 @@ namespace HaKey
 			Add(std::make_unique<Layers::PropagateKey>());
 		}
 
-		/// The returned events remain valid until the next Process or Reset.
+		/// The returned events remain valid until the next Process, Reconcile or Reset.
 		const std::vector<Core::Key>& Process(Core::Key key)
 		{
 			context.Reset(key);
 			OnKey(context);
+			return finish_output();
+		}
+
+		/// Return corrective events after dropped input using a snapshot of all held keys.
+		const std::vector<Core::Key>& Reconcile(std::span<const KeyCode> physical)
+		{
+			Core::KeyChainHandler::Reset();
+			context.result.Clear();
+			context.keyboard.Reconcile(physical, context.result,
+				[this](KeyCode code) { return HasHotKey(code); });
 			return finish_output();
 		}
 
@@ -49,6 +60,7 @@ namespace HaKey
 			System::LinuxKeyDispatcher dispatcher(
 				[this, &dispatcher](Core::Key key) { dispatcher.Send(Process(key)); },
 				[this] { Reset(); },
+				[this, &dispatcher](std::span<const KeyCode> keys) { dispatcher.Send(Reconcile(keys)); },
 				context.toggles);
 #elif WINDOWS
 			System::WindowsKeyDispatcher dispatcher([this, &dispatcher](Core::Key key) {

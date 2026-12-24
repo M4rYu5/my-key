@@ -40,6 +40,12 @@ public:
         Check(Send(code, state), expected, location);
     }
 
+    void Recover(std::initializer_list<KeyCode> physical, std::initializer_list<Core::Key> expected,
+                 std::source_location location = std::source_location::current())
+    {
+        Check(dispatcher.Reconcile(physical), expected, location);
+    }
+
     static void Check(const std::vector<Core::Key>& events, std::initializer_list<Core::Key> expected,
                       std::source_location location = std::source_location::current())
     {
@@ -105,6 +111,21 @@ void NavigationHotKeys()
     Keyboard::Check(dispatcher.Process({J, Down}), {{LEFT, Down}});
     Keyboard::Check(dispatcher.Process({J, Up}), {{LEFT, Up}});
     Keyboard::Check(dispatcher.Process({CAPSLOCK, Up}), {});
+}
+
+void RemapHotKeys()
+{
+    KeyDispatcher dispatcher(std::make_unique<Layers::_60KeyRemap>());
+    Keyboard::Check(dispatcher.Process({CAPSLOCK, Down}), {});
+    Keyboard::Check(dispatcher.Process({G, Down}), {{DELETE, Down}});
+    Keyboard::Check(dispatcher.Process({G, Up}), {{DELETE, Up}});
+    Keyboard::Check(dispatcher.Process({CAPSLOCK, Up}), {});
+
+    const KeyCode held[] = {RIGHTSHIFT};
+    Keyboard::Check(dispatcher.Reconcile(held), {});
+    Keyboard::Check(dispatcher.Process({P, Down}), {{UP, Down}});
+    Keyboard::Check(dispatcher.Process({P, Up}), {{UP, Up}});
+    Keyboard::Check(dispatcher.Process({RIGHTSHIFT, Up}), {});
 }
 
 void UnmatchedReleases()
@@ -240,6 +261,21 @@ void InterruptedHotstring()
 }
 
 #if LINUX
+void DroppedInput()
+{
+    System::LinuxInputSync sync;
+    using Action = System::LinuxInputSync::Action;
+    if (sync.Observe(EV_KEY, KEY_A) != Action::Forward ||
+        sync.Observe(EV_SYN, SYN_DROPPED) != Action::Ignore ||
+        sync.Observe(EV_KEY, KEY_A) != Action::Ignore ||
+        sync.Observe(EV_SYN, SYN_DROPPED) != Action::Ignore ||
+        sync.Observe(EV_LED, LED_CAPSL) != Action::Ignore ||
+        sync.Observe(EV_SYN, SYN_REPORT) != Action::Reconcile ||
+        sync.Observe(EV_KEY, KEY_B) != Action::Forward ||
+        sync.Observe(EV_SYN, SYN_REPORT) != Action::Forward)
+        throw std::runtime_error("Incorrect input recovery boundary");
+}
+
 void UnmatchedRepeats()
 {
     Keyboard k;
@@ -468,4 +504,149 @@ void PassThroughCapsLock()
         Keyboard::Check(dispatcher.Process({code, Down}), {{code, Down}});
         Keyboard::Check(dispatcher.Process({code, Up}), {{code, Up}});
     }
+}
+
+void RemappedNumLock()
+{
+    struct LockLayer : Core::KeyChainHandler
+    {
+        void OnKey(Core::KeyContext& context) override
+        {
+            if (context.key.Is(NUMLOCK))
+                context.SuppressKey();
+            if (context.key.Is(F1) && context.IsFirstDown())
+            {
+                context.keyboard.AddMappedKey(F1, NUMLOCK, context.result);
+                context.SuppressKey();
+            }
+            next(context);
+        }
+    };
+
+    KeyDispatcher dispatcher(std::make_unique<LockLayer>(), std::make_unique<Layers::StringReplaceLayer>());
+    auto expands = [&] {
+        for (auto code : {KP_4, V, I})
+        {
+            dispatcher.Process({code, Down});
+            dispatcher.Process({code, Up});
+        }
+        dispatcher.Process({D, Down});
+        return dispatcher.Process({D, Up}).size() > 9;
+    };
+
+    Keyboard::Check(dispatcher.Process({NUMLOCK, Down}), {});
+    Keyboard::Check(dispatcher.Process({NUMLOCK, Up}), {});
+    if (expands())
+        throw std::runtime_error("Suppressed Num Lock enabled keypad matching");
+
+    Keyboard::Check(dispatcher.Process({F1, Down}), {{NUMLOCK, Down}});
+    Keyboard::Check(dispatcher.Process({F1, Repeat}), {{NUMLOCK, Repeat}});
+    Keyboard::Check(dispatcher.Reconcile({}), {{NUMLOCK, Up}});
+    if (!expands())
+        throw std::runtime_error("Mapped Num Lock did not enable keypad matching");
+
+    dispatcher.Process({F1, Down});
+    dispatcher.Process({F1, Up});
+    if (expands())
+        throw std::runtime_error("Num Lock did not toggle after a recovered release");
+}
+
+void RecoverMappings()
+{
+    Keyboard k;
+    k.Send(CAPSLOCK, Down);
+    k.Send(D, Down);
+    k.Send(J, Down);
+    k.Recover({J}, {{LEFTCTRL, Up}});
+    k.Expect(J, Repeat, {{LEFT, Repeat}});
+    k.Expect(J, Up, {{LEFT, Up}});
+    k.Expect(D, Down, {{D, Down}});
+    k.Recover({}, {{D, Up}});
+
+    k.Send(CAPSLOCK, Down);
+    k.Send(W, Down);
+    k.Send(N_9, Down);
+    k.Recover({W}, {});
+    k.Recover({}, {{F9, Up}});
+
+    k.Send(CAPSLOCK, Down);
+    k.Send(RIGHTSHIFT, Down);
+    k.Send(L, Down);
+    k.Recover({}, {{RIGHT, Up}, {LEFT, Up}});
+}
+
+void RecoverSnapshot()
+{
+    Keyboard k;
+    k.Send(CAPSLOCK, Down);
+    k.Send(D, Down);
+    k.Recover({LEFTCTRL, Q}, {});
+    k.Expect(Q, Up, {});
+    k.Expect(LEFTCTRL, Up, {{LEFTCTRL, Up}});
+    k.Recover({RIGHTALT}, {{RIGHTALT, Down}});
+    k.Recover({}, {{RIGHTALT, Up}});
+    k.Recover({CAPSLOCK, RIGHTSHIFT}, {});
+    k.Expect(CAPSLOCK, Up, {});
+    k.Expect(RIGHTSHIFT, Up, {});
+}
+
+void RecoverRightShift()
+{
+    const KeyCode held[] = {RIGHTSHIFT};
+    KeyDispatcher bare;
+    Keyboard::Check(bare.Reconcile(held), {{RIGHTSHIFT, Down}});
+    Keyboard::Check(bare.Process({RIGHTSHIFT, Up}), {{RIGHTSHIFT, Up}});
+
+    Keyboard k;
+    k.Recover({RIGHTSHIFT}, {});
+    k.Expect(A, Down, {{RIGHTSHIFT, Down}, {A, Down}, {RIGHTSHIFT, Up}});
+    k.Expect(A, Up, {{A, Up}});
+    k.Expect(RIGHTSHIFT, Up, {});
+}
+
+void RecoverHotstring()
+{
+    Keyboard k;
+    for (auto c : {N_4, V, I})
+    {
+        k.Send(c, Down);
+        k.Send(c, Up);
+    }
+    k.Send(D, Down);
+    k.Recover({D}, {});
+    k.Expect(D, Up, {{D, Up}});
+}
+
+void RepressedShift()
+{
+    for (bool missed_release : {false, true})
+    {
+        Keyboard k;
+        k.Expect(RIGHTSHIFT, Down, {});
+        k.Expect(P, Down, {{UP, Down}});
+        if (missed_release)
+            k.Recover({P}, {});
+        else
+            k.Expect(RIGHTSHIFT, Up, {});
+        k.Expect(RIGHTSHIFT, Down, {});
+        k.Expect(P, Repeat, {{RIGHTSHIFT, Down}, {UP, Repeat}, {RIGHTSHIFT, Up}});
+        k.Expect(RIGHTSHIFT, Up, {});
+        k.Expect(P, Up, {{UP, Up}});
+    }
+}
+
+void RecoverOutputOwnership()
+{
+    Keyboard k;
+    k.Send(CAPSLOCK, Down);
+    k.Expect(J, Down, {{LEFT, Down}});
+    k.Recover({LEFT}, {});
+    k.Expect(LEFT, Repeat, {{LEFT, Repeat}});
+    k.Expect(LEFT, Up, {{LEFT, Up}});
+
+    k.Send(CAPSLOCK, Down);
+    k.Expect(W, Down, {{F9, Down}});
+    k.Recover({W, F9}, {});
+    k.Expect(W, Up, {});
+    k.Expect(F9, Up, {{F9, Up}});
 }

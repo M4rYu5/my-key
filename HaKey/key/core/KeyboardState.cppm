@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <cassert>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -221,6 +222,14 @@ namespace HaKey::Core
             }
         }
 
+        /// Sync tracked presses with held keys without replaying missed taps.
+        void Reconcile(std::span<const KeyCode> physical, KeyResult& result, const auto& is_hot_key)
+        {
+            // Claim shared outputs before releasing their previous owners.
+            AdoptHeldKeys(physical, result, is_hot_key);
+            ReleaseMissingKeys(physical, result);
+        }
+
     private:
         /// Repeat mapped outputs in order, then run the repeat action if present.
         void RepeatMapping(const KeyPress& press, KeyResult& result) const
@@ -241,6 +250,50 @@ namespace HaKey::Core
         {
             press.owns_pass_through = false;
             ReleaseOutputIfUnused(press.source, result);
+        }
+
+        /// Track newly discovered keys and restore modifiers without replaying taps.
+        void AdoptHeldKeys(std::span<const KeyCode> physical, KeyResult& result, const auto& is_hot_key)
+        {
+            for (KeyCode code : physical)
+            {
+                if (IsKeyDown(code))
+                    continue;
+
+                auto& press = presses.emplace_back(code);
+                if (IsOutputHeld(code))
+                    press.owns_pass_through = true; // Adopt without generating a repeat.
+                else if (!IsModifier(code))
+                    continue; // Newly discovered ordinary keys stay silent until released.
+                else if (is_hot_key(code))
+                    press.modifier_suppressed = true;
+                else
+                {
+                    result.AddPressed(code);
+                    press.owns_pass_through = true;
+                }
+            }
+        }
+
+        /// Release missing keys and suppress taps for keys still held.
+        void ReleaseMissingKeys(std::span<const KeyCode> physical, KeyResult& result)
+        {
+            for (auto press = presses.begin(); press != presses.end();)
+            {
+                if (std::ranges::find(physical, press->source) != physical.end())
+                {
+                    // A missed chord must not turn into a standalone tap.
+                    press->hotkey_used = true;
+                    ++press;
+                    continue;
+                }
+
+                if (press->owns_pass_through)
+                    ReleasePassThrough(*press, result);
+                else if (press->HasMapping())
+                    ReleaseMapping(*press, result);
+                press = ErasePress(press);
+            }
         }
     };
 }

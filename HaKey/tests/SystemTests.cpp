@@ -62,4 +62,46 @@ void LinuxLockLedReadFailure()
         Require(!ok && toggles.caps_lock && toggles.num_lock, "Failed query lost predicted toggles");
     }
 }
+
+void LinuxShortWrite()
+{
+    const input_event events[3]{};
+    int calls = 0;
+    System::WriteInputEvents(events, [&](auto remaining) -> ssize_t {
+        Require(++calls <= 3, "Too many writes");
+        if (calls == 1)
+        {
+            errno = EINTR;
+            return -1;
+        }
+        const int offset = calls == 2 ? 0 : 1;
+        Require(remaining.data() == events + offset && remaining.size() == 3u - offset,
+                "Incorrect retry after interruption or short write");
+        return calls == 2 ? sizeof(input_event) : remaining.size_bytes();
+    });
+    Require(calls == 3, "Not all events were written");
+}
+
+void LinuxWriteFailure()
+{
+    const input_event event{};
+    for (int result : {-1, 0, 1})
+    {
+        bool failed = false;
+        int calls = 0;
+        try
+        {
+            System::WriteInputEvents({&event, 1}, [&](auto) {
+                Require(++calls == 1, "Retried a terminal write failure");
+                errno = EIO;
+                return result;
+            });
+        }
+        catch (const std::runtime_error&)
+        {
+            failed = true;
+        }
+        Require(failed, "Failed or misaligned write was accepted");
+    }
+}
 #endif
