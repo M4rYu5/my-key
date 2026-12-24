@@ -47,8 +47,8 @@ cmake --build --preset linux-debug
 ### Regression tests
 
 After building the Linux debug preset, run the dispatcher and system tests.
-They simulate keyboard events, lock LED queries and output failures without
-device access or elevated privileges.
+They simulate keyboard events, device setup and output failures without device
+access or elevated privileges.
 
 ```sh
 ctest --test-dir out/build/linux-debug --output-on-failure

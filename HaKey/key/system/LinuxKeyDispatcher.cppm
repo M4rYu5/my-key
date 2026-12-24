@@ -91,6 +91,14 @@ namespace HaKey::System
 		return true;
 	}
 
+	export bool SetupLinuxInputDevice(auto prepare, auto acquire, auto save)
+	{
+		if (!prepare() || !acquire())
+			return false;
+		save();
+		return true;
+	}
+
 	// Only replace predicted toggle states for LEDs the device actually reports.
 	export template<class Query>
 	bool ReadLinuxLockLeds(Core::KeyToggleState& toggles, Query query)
@@ -255,10 +263,14 @@ namespace HaKey::System
 				std::cout << "The selected device changed. Please select again.\n";
 				return false;
 			}
-			SaveInputDevice(device.persistent_path);
-			if (!setup_uinput_device(device, mode))
-				return false;
+			return SetupLinuxInputDevice([&] {
+				return setup_uinput_device(device, mode);
+			}, [&] { return grab_input_device(device, mode); },
+			[&] { SaveInputDevice(device.persistent_path); });
+		}
 
+		bool grab_input_device(const InputDevice& device, DeviceSelectionMode& mode)
+		{
 			// Let the terminal receive the release of the selection key before grabbing input.
 			LinuxKeyBitmap keys;
 			while (keys.ReadPressed(input_fd) && keys.Contains(KEY_ENTER))

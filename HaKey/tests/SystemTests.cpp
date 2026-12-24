@@ -1,5 +1,6 @@
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #if LINUX
@@ -238,6 +239,46 @@ void LinuxExtendedKeyCodes()
     for (auto code : {KEY_A, KEY_F12, KEY_FN, KEY_ZOOMIN, KEY_MACRO1, KEY_MAX})
         Require(std::ranges::count(enabled, unsigned(code)) == 1, "Expected each supported output exactly once");
     Require(std::ranges::find(enabled, KEY_MACRO2) == enabled.end(), "Advertised an unsupported extended key");
+}
+
+void FailedDeviceSelection()
+{
+    enum Failure { Success, CreateError, GrabUnavailable, GrabError, DeviceMissing };
+    for (auto failure : {Success, CreateError, GrabUnavailable, GrabError, DeviceMissing})
+    {
+        std::string selection = "previous";
+        bool prepared = false;
+        bool grabbed = false;
+        bool success = false;
+        bool threw = false;
+        try
+        {
+            success = System::SetupLinuxInputDevice([&] {
+                if (failure == CreateError)
+                    throw std::runtime_error("Failed to create virtual keyboard");
+                if (failure == DeviceMissing)
+                    return false;
+                prepared = true;
+                return true;
+            }, [&] {
+                Require(prepared, "Grabbed before creating the virtual keyboard");
+                if (failure == GrabUnavailable)
+                    return false;
+                if (failure == GrabError)
+                    throw std::runtime_error("Failed to grab device");
+                grabbed = true;
+                return true;
+            }, [&] { selection = "selected"; });
+        }
+        catch (const std::runtime_error&)
+        {
+            threw = true;
+        }
+
+        Require(threw == (failure == CreateError || failure == GrabError), "Setup error handling changed");
+        Require(success == (failure == Success) && grabbed == success, "Incorrect setup result");
+        Require(selection == (success ? "selected" : "previous"), "Failed setup changed the saved selection");
+    }
 }
 
 void LinuxLockLedCapabilities()
