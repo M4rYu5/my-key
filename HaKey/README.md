@@ -8,12 +8,17 @@ It supports Linux and Windows. macOS support is not planned.
 - C++20 with modules, built using CMake and Clang or Visual Studio on Windows.
 - Naming conventions are closer to C# than conventional C++.
 - Layers are hard-coded for personal use:
-  - [HomeRowNavigation.cppm](key/layers/HomeRowNavigation.cppm) implements
-    [homeRowNavigation.ahk](../scripts/homeRowNavigation.ahk).
-  - [60KeyRemap.cppm](key/layers/60KeyRemap.cppm) implements
-    [60pKeyRemap.ahk](../scripts/60pKeyRemap.ahk).
+  - [HomeRowNavigation.cppm](key/layers/HomeRowNavigation.cppm) implements the
+    CapsLock shortcuts from [homeRowNavigation.ahk](../scripts/homeRowNavigation.ahk).
+  - [60KeyRemap.cppm](key/layers/60KeyRemap.cppm) implements the CapsLock and
+    Right Shift shortcuts from [60pKeyRemap.ahk](../scripts/60pKeyRemap.ahk).
   - [StringReplaceLayer.cppm](key/layers/StringReplaceLayer.cppm) provides
     hotstring replacements.
+
+Each hotkey layer calls `RegisterHotKey` in its constructor to pair each key
+with a mapping function.
+[BaseHotKeyLayer](key/layers/BaseHotKeyLayer.cppm) suppresses those keys and
+sends a single tap on release if no layer used the key, even when layers share it.
 
 Linux device selection is configurable as described below.
 

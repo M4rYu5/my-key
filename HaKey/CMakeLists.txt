@@ -56,5 +56,5 @@ if(BUILD_TESTING)
         target_link_libraries(${target} PRIVATE HaKeyModules)
     endfunction()
 
-    add_hakey_tests(KeyTests)
+    add_hakey_tests(KeyTests UnmatchedRepeats)
 endif()

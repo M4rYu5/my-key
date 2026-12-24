@@ -29,7 +29,6 @@ namespace HaKey
 		const std::vector<Core::Key>& Process(Core::Key key)
 		{
 			context.Reset(key);
-			context.state.OnEarlyKeyEvent(key);
 			OnKey(context);
 			return context.result.keys;
 		}
@@ -60,7 +59,7 @@ namespace HaKey
 		/// Forget held keys and layer state.
 		void Reset() override
 		{
-			context = Core::KeyContext();
+			context.Reset();
 			Core::KeyChainHandler::Reset();
 		}
 
@@ -69,8 +68,11 @@ namespace HaKey
 
 		void OnKey(Core::KeyContext& context) override
 		{
+			if (context.WasKeyDown() && context.keyboard.ReplayMapping(context.key, context.result))
+				context.SuppressKey();
+
 			next(context);
-			context.state.OnLateKeyEvent(context.key);
+			context.keyboard.EndEvent(context.key);
 		}
 	};
 }

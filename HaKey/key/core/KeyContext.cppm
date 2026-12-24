@@ -1,41 +1,73 @@
-module;
-
-#include <memory>
-#include <unordered_map>
-
 export module Core:KeyContext;
 
 import :Key;
+import :KeyboardState;
 import :KeyResult;
-import :KeyShare;
+import :KeyOutput;
 
-
-namespace HaKey::Core {
-
-	export class KeyContext{
-        private:
-            bool suppress_key = false;
-        public:
-            Key key;
-            KeyResult result;
-            /// @brief Contains shared states of different type of keys.
-            KeyShare state;
-
-
-            inline void SuppressKey(){
-                suppress_key = true;
-            }
-
-            inline bool IsKeySuppressed(){
-                return suppress_key;
-            }
-
-            inline void Reset(const Key& newKey){
-                key = newKey;
-                suppress_key = false;
-                result.Clear();
-            }
-
+namespace HaKey::Core
+{
+    export struct KeyToggleState
+    {
+        bool caps_lock = false;
+        bool num_lock = false;
     };
 
+    export class KeyContext
+    {
+        bool suppress_key = false;
+        bool was_key_down = false;
+
+    public:
+        Key key;
+        KeyboardState keyboard;
+        KeyResult result;
+        KeyToggleState toggles;
+        KeyOutput output{keyboard, result};
+
+        // Output must always refer to this context's keyboard and result.
+        KeyContext() = default;
+        KeyContext(const KeyContext&) = delete;
+        KeyContext& operator=(const KeyContext&) = delete;
+        KeyContext(KeyContext&&) = delete;
+        KeyContext& operator=(KeyContext&&) = delete;
+
+        void SuppressKey()
+        {
+            suppress_key = true;
+        }
+
+        bool IsKeySuppressed() const
+        {
+            return suppress_key;
+        }
+
+        bool WasKeyDown() const
+        {
+            return was_key_down;
+        }
+
+        bool IsFirstDown() const
+        {
+            return key.IsDown() && !was_key_down;
+        }
+
+        void Reset(const Key& new_key)
+        {
+            key = new_key;
+            was_key_down = keyboard.BeginEvent(key);
+            suppress_key = false;
+            result.Clear();
+        }
+
+        /// Clear key state and output while preserving lock toggles.
+        void Reset()
+        {
+            keyboard.Reset();
+            key = {};
+            was_key_down = false;
+            suppress_key = false;
+            result.Clear();
+        }
+    };
 }
