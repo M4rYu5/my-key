@@ -44,6 +44,26 @@ cmake --build --preset linux-debug
 ./out/build/linux-debug/HaKey
 ```
 
+### Regression tests
+
+After building the Linux debug preset, run the dispatcher tests.
+They simulate keyboard events without
+device access or elevated privileges.
+
+```sh
+ctest --test-dir out/build/linux-debug --output-on-failure
+```
+
+Run one case with `ctest --test-dir out/build/linux-debug -R '^BareDispatcher$'`.
+In VS Code, select the debug preset in CMake Tools, run **CMake: Configure**,
+build the tests and refresh Test Explorer. CMake supplies the source line for
+each case so the editor can show the Run Test icon beside the function.
+
+Define each case on its own line as `void CaseName()` starting in column one.
+CMake generates the runner and CTest entries from these signatures. List
+Linux-only cases after the target name in `add_hakey_tests` and guard their
+definitions with `#if LINUX`.
+
 ### Release builds
 
 | Platform and compiler | Configure | Build |

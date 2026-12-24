@@ -1,42 +1,63 @@
 module;
 
 #include <memory>
-
+#include <utility>
+#include <vector>
 
 export module KeyDispatcher;
 
 import Core;
+import KeyCode;
 import System;
 import Layers;
 
 namespace HaKey
 {
-
 	export class KeyDispatcher : public Core::KeyChainHandler
 	{
-	private:
-		std::unique_ptr<System::ISystemKeyDispatcher> _dispatcher = nullptr;
-		Core::KeyContext context = Core::KeyContext();
+		Core::KeyContext context;
 
 	public:
+		template<class... Layer>
+		explicit KeyDispatcher(std::unique_ptr<Layer>... layers)
+		{
+			(Add(std::move(layers)), ...);
+			Add(std::make_unique<Layers::PropagateKey>());
+		}
+
+		/// The returned events remain valid until the next Process or Reset.
+		const std::vector<Core::Key>& Process(Core::Key key)
+		{
+			context.Reset(key);
+			context.state.OnEarlyKeyEvent(key);
+			OnKey(context);
+			return context.result.keys;
+		}
+
+		/// Run the blocking keyboard event loop and send processed keys to the system.
 		void Listen()
 		{
-			// propagate keys that are pressed in combination with HotKeys, keeping modifiers
-			Add(std::make_unique<Layers::PropagateKey>());
+			struct ResetOnExit
+			{
+				KeyDispatcher& owner;
+				~ResetOnExit() { owner.Reset(); }
+			} session{*this};
 
-			// init system dispatcher
 #if LINUX
-			_dispatcher = std::make_unique<System::LinuxKeyDispatcher>(
-				[this](Core::Key key) { this->KeyHandler(key); },
-				[this]() { Reset(); });
-			_dispatcher->Listen();
+			System::LinuxKeyDispatcher dispatcher(
+				[this, &dispatcher](Core::Key key) { dispatcher.Send(Process(key)); },
+				[this] { Reset(); });
+#elif WINDOWS
+			System::WindowsKeyDispatcher dispatcher([this, &dispatcher](Core::Key key) {
+				dispatcher.Send(Process(key));
+			});
 #endif
-#if WINDOWS
-			_dispatcher = std::make_unique<System::WindowsKeyDispatcher>([this](Core::Key key) { this->KeyHandler(key); });
-			_dispatcher->Listen();
+#if LINUX || WINDOWS
+			dispatcher.Listen();
 #endif
 		}
 
+		/// Forget held keys and layer state.
 		void Reset() override
 		{
 			context = Core::KeyContext();
@@ -44,21 +65,12 @@ namespace HaKey
 		}
 
 	private:
-		void KeyHandler(Core::Key key)
-		{
-			context.Reset(key);
-			context.state.OnEarlyKeyEvent(key);
+		using Core::KeyChainHandler::Add;
 
-			OnKey(context);
-
-			_dispatcher->Send(context.result.keys);
-			context.state.OnLateKeyEvent(key);
-		}
-
-		void OnKey(Core::KeyContext &context) override
+		void OnKey(Core::KeyContext& context) override
 		{
 			next(context);
+			context.state.OnLateKeyEvent(context.key);
 		}
-
 	};
-} // HaKey namespace
+}

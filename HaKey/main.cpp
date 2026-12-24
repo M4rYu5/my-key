@@ -1,10 +1,8 @@
-﻿#include <memory>
-#include <iostream>
+﻿#include <iostream>
 #include <exception>
 #include <cstdlib>
 
-import KeyDispatcher;
-import Layers;
+import KeyDispatcherFactory;
 
 int main(int argc, char *[])
 {
@@ -16,11 +14,7 @@ int main(int argc, char *[])
     }
 #endif
 
-    HaKey::KeyDispatcher dispatcher;
-
-    dispatcher.Add(std::make_unique<HaKey::Layers::HomeRowNavigation>());
-    dispatcher.Add(std::make_unique<HaKey::Layers::_60KeyRemap>());
-    dispatcher.Add(std::make_unique<HaKey::Layers::StringReplaceLayer>());
+    auto dispatcher = HaKey::MakeDefaultDispatcher();
 
     try
     {
