@@ -104,7 +104,9 @@ namespace HaKey::Core
         /// Return whether an unconsumed source or any mapped output is a modifier.
         bool HasActiveModifier() const
         {
-            return ((!has_mapping || owns_pass_through) && IsModifier(source)) || IsModifier(first.output)
+            if (!has_mapping)
+                return IsModifier(source);
+            return (owns_pass_through && IsModifier(source)) || IsModifier(first.output)
                 || std::ranges::any_of(rest, IsModifier, &Mapping::output);
         }
 

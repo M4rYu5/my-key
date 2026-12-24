@@ -93,7 +93,8 @@ namespace HaKey::Core
         /// Release unshared output even if a layer suppressed the key-up event.
         void EndEvent(const Key& key)
         {
-            keyboard.ReleasePress(key, [this, &key](KeyCode) { ReleaseOutputIfUnused(key); });
+            if (key.IsUp())
+                keyboard.ReleasePress(key.code, [this, &key](KeyCode) { ReleaseOutputIfUnused(key); });
         }
 
         /// Forward the original key event while respecting shared output ownership.

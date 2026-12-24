@@ -53,12 +53,9 @@ namespace HaKey::Core
         }
 
         /// Remove a released key after all layers have handled it.
-        void ReleasePress(const Key& key, auto on_release)
+        void ReleasePress(KeyCode code, auto on_release)
         {
-            if (!key.IsUp())
-                return;
-
-            const auto press = FindPress(key.code);
+            const auto press = FindPress(code);
             if (press != presses.end())
             {
                 // A suppressed release can still end ownership adopted during recovery.
