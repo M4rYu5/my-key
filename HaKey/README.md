@@ -79,6 +79,29 @@ definitions with `#if LINUX`.
 
 Run the Linux release build with `./out/build/linux-release/HaKey`.
 
+### Dispatcher benchmarks
+
+Build the standalone target explicitly. Default builds and CTest skip it.
+
+```sh
+cmake --preset linux-release
+cmake --build --preset linux-release --target KeyBenchmarks
+./out/build/linux-release/KeyBenchmarks
+```
+
+The benchmark runs synthetic key events through the dispatcher and all layers
+without opening a keyboard or sending OS events. It reports median time per
+input event and throughput across nine warmed-up runs of 600,000 events each.
+The full Caps+J chord counts as four input events. Other scenarios cover mixed
+typing, held Right Shift, navigation with Caps+D+S held, a partial match
+(`4vix`), and the complete `4vid` expansion. The expansion cost is averaged over
+eight input events, including the final release that generates the replacement.
+Check the output counts when comparing revisions, since changes in behavior
+can affect timing.
+
+For repeatable Linux comparisons, use the same release preset and optionally
+pin each run to the same available CPU with `taskset -c 4 ./out/build/linux-release/KeyBenchmarks`.
+
 ## Linux settings
 
 Settings are saved in `$XDG_CONFIG_HOME/HaKey/settings.ini`

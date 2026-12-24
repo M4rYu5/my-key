@@ -64,3 +64,7 @@ if(BUILD_TESTING)
         LinuxWriteFailure
     )
 endif()
+
+# Build benchmarks only when explicitly requested.
+add_executable(KeyBenchmarks EXCLUDE_FROM_ALL benchmarks/KeyBenchmarks.cpp)
+target_link_libraries(KeyBenchmarks PRIVATE HaKeyModules)
