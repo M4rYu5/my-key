@@ -26,7 +26,7 @@ namespace HaKey::Core
             : keyboard(keyboard), result(result) {}
 
         /// Generate temporary events without releasing keys held by other presses.
-        /// Append one event unless the output key is already held.
+        /// Send emits an untracked event, so callers must balance each press with a release.
         void Send(KeyCode code, KeyState state) const
         {
             if (!keyboard.IsOutputHeld(code))

@@ -994,3 +994,19 @@ void CrossLayerHotstringCollisions()
         ExpectTriggerCollision(pair.first, pair.second, [&] { construct(pair.first, pair.second); });
     construct("abc", "abd");
 }
+
+void BalancedTemporaryOutput()
+{
+    Core::KeyContext context;
+    context.Reset({J, Down});
+    context.output.SendMappedAction(J, [](const Core::KeyOutput& output)
+    {
+        output.Send(LEFTCTRL, Down);
+        output.Tap(A);
+        output.Send(LEFTCTRL, Up);
+    });
+    Keyboard::Check(context.result.keys, {{LEFTCTRL, Down}, {A, Down}, {A, Up}, {LEFTCTRL, Up}});
+    context.Reset({J, Up});
+    context.output.ReplayMapping(context.key);
+    Keyboard::Check(context.result.keys, {});
+}
