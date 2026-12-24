@@ -30,18 +30,18 @@ namespace HaKey::System
     // SendInput reports a count, so retry only the unaccepted suffix.
     export class InjectedKeys
     {
-        std::vector<KeyCode> held;
+        std::vector<Core::Key> held;
 
         void Record(const Core::Key& event)
         {
-            const auto it = std::ranges::find(held, event.code);
+            const auto it = std::ranges::find(held, event.code, &Core::Key::code);
             if (event.IsUp())
             {
                 if (it != held.end())
                     held.erase(it);
             }
             else if (it == held.end())
-                held.push_back(event.code);
+                held.push_back(event);
         }
 
     public:
@@ -51,7 +51,7 @@ namespace HaKey::System
             // A forwarded press takes over the key, and a forwarded release ends it.
             // If a downstream hook blocks either event, cleanup still owes the release.
             if (result == 0)
-                std::erase(held, key.code);
+                std::erase_if(held, [&](const Core::Key& event) { return event.code == key.code; });
             return result;
         }
 
@@ -79,7 +79,8 @@ namespace HaKey::System
         {
             for (auto i = held.size(); i > 0; --i)
             {
-                const Core::Key release(held[i - 1], KeyState::Up);
+                auto release = held[i - 1];
+                release.state = KeyState::Up;
                 if (submit(std::span{&release, 1}) == 1)
                     held.erase(held.begin() + (i - 1));
             }

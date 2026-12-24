@@ -10,6 +10,11 @@ namespace HaKey::Core {
 	public:
 		KeyCode code;
 		KeyState state;
+#if WINDOWS
+		unsigned short scan_code = 0;
+		bool extended = false;
+		bool physical = false;
+#endif
 
 
 		Key(KeyCode code = KeyCode::NONE, KeyState state = KeyState::Up){

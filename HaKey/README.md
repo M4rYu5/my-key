@@ -48,7 +48,7 @@ cmake --build --preset linux-debug
 
 After building the Linux debug preset, run the dispatcher and system tests.
 They simulate keyboard events, device setup and output failures without device
-access or elevated privileges.
+access or elevated privileges. On Windows, build the `x64-debug` preset and run `ctest --test-dir out/build/x64-debug --output-on-failure` to include the Windows key conversion tests.
 
 ```sh
 ctest --test-dir out/build/linux-debug --output-on-failure
@@ -62,7 +62,7 @@ each case so the editor can show the Run Test icon beside the function.
 Define each case on its own line as `void CaseName()` starting in column one.
 CMake generates the runner and CTest entries from these signatures. List
 Linux-only cases after the target name in `add_hakey_tests` and guard their
-definitions with `#if LINUX`.
+definitions with `#if LINUX`. Put Windows-only cases in `tests/WindowsTests.cpp`.
 
 ### Release builds
 

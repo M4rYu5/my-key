@@ -65,6 +65,9 @@ if(BUILD_TESTING)
         LinuxShortWrite
         LinuxWriteFailure
     )
+    if(WIN32)
+        add_hakey_tests(WindowsTests)
+    endif()
 endif()
 
 # Build benchmarks only when explicitly requested.

@@ -23,6 +23,58 @@ import Core;
 
 namespace HaKey::System
 {
+	static bool IsNavigationKey(DWORD code)
+	{
+		return (code >= VK_PRIOR && code <= VK_DOWN) || code == VK_INSERT || code == VK_DELETE;
+	}
+
+	static bool IsExtendedOutput(KeyCode code)
+	{
+		if (IsNavigationKey(code))
+			return true;
+		switch (code)
+		{
+		case KP_ENTER: case KP_SLASH: case RIGHTCTRL: case RIGHTALT:
+		case LEFTMETA: case RIGHTMETA: case MENU: case SYSRQ: case NUMLOCK:
+		case MUTE: case VOLUMEDOWN: case VOLUMEUP:
+		case CALC: case SLEEP: case NEXTSONG: case PREVIOUSSONG: case PLAYPAUSE:
+		case HOMEPAGE: case REFRESH:
+			return true;
+		default:
+			return code == VK_CANCEL;
+		}
+	}
+
+	export Core::Key DecodeWindowsKey(DWORD vk_code, DWORD scan_code, DWORD flags, KeyState state)
+	{
+		const bool extended = (flags & LLKHF_EXTENDED) != 0;
+		// The keypad uses the same VKs as Enter and the dedicated navigation cluster.
+		if ((vk_code == VK_RETURN && extended) || (IsNavigationKey(vk_code) && !extended))
+			vk_code |= WindowsKeyVariant;
+		Core::Key key(static_cast<KeyCode>(vk_code), state);
+		key.scan_code = static_cast<WORD>(scan_code);
+		key.extended = extended;
+		key.physical = true;
+		return key;
+	}
+
+	export KEYBDINPUT EncodeWindowsKey(const Core::Key& key)
+	{
+		KEYBDINPUT input{};
+		input.wVk = static_cast<WORD>(key.code & ~WindowsKeyVariant);
+		input.dwFlags = key.IsUp() ? KEYEVENTF_KEYUP : 0;
+		if (key.physical ? key.extended : IsExtendedOutput(key.code))
+			input.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+		if (key.physical)
+		{
+			input.wScan = key.scan_code;
+			// Pause uses an E1 prefix, which SendInput cannot express with KEYEVENTF_EXTENDEDKEY.
+			if (key.scan_code != 0 && key.scan_code <= 0xff && key.code != PAUSE)
+				input.dwFlags |= KEYEVENTF_SCANCODE;
+		}
+		return input;
+	}
+
 	class KeyboardHook
 	{
 		// Windows invokes a low-level keyboard hook on the thread that installed it.
@@ -52,7 +104,8 @@ namespace HaKey::System
 			if ((event.flags & LLKHF_INJECTED) || (!down && !up))
 				return next_hook();
 
-			const Core::Key physical(static_cast<KeyCode>(event.vkCode), down ? KeyState::Down : KeyState::Up);
+			const auto physical = DecodeWindowsKey(event.vkCode, event.scanCode, event.flags,
+				down ? KeyState::Down : KeyState::Up);
 			if (active->failure)
 				return active->injected_keys.ForwardPhysical(physical, next_hook);
 
@@ -165,8 +218,7 @@ namespace HaKey::System
 			{
 				INPUT input{};
 				input.type = INPUT_KEYBOARD;
-				input.ki.wVk = static_cast<WORD>(key.code);
-				input.ki.dwFlags = key.IsUp() ? KEYEVENTF_KEYUP : 0;
+				input.ki = EncodeWindowsKey(key);
 				output_events.push_back(input);
 			}
 			return SendInput(static_cast<UINT>(output_events.size()), output_events.data(), sizeof(INPUT));

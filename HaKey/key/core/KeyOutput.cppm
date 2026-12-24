@@ -64,7 +64,7 @@ namespace HaKey::Core
             if (press.HasMappedOutput(output))
                 return;
 
-            PressOutput(output);
+            PressOutput({output, KeyState::Down});
             press.AddMapping(output);
         }
 
@@ -93,7 +93,7 @@ namespace HaKey::Core
         /// Release unshared output even if a layer suppressed the key-up event.
         void EndEvent(const Key& key)
         {
-            keyboard.ReleasePress(key, [this](KeyCode code) { ReleaseOutputIfUnused(code); });
+            keyboard.ReleasePress(key, [this, &key](KeyCode) { ReleaseOutputIfUnused(key); });
         }
 
         /// Forward the original key event while respecting shared output ownership.
@@ -103,7 +103,8 @@ namespace HaKey::Core
             if (!press)
             {
                 // Interception may have started while this key was held.
-                Send(key.code, key.state);
+                if (!keyboard.IsOutputHeld(key.code))
+                    AppendOutput(key, key.state);
                 return;
             }
 
@@ -112,17 +113,17 @@ namespace HaKey::Core
 
             if (key.IsUp())
             {
-                press->ReleasePassThrough([this](KeyCode code) { ReleaseOutputIfUnused(code); });
+                press->ReleasePassThrough([this, &key](KeyCode) { ReleaseOutputIfUnused(key); });
                 return;
             }
 
             if (first_down)
             {
-                PressOutput(key.code);
+                PressOutput(key);
                 press->owns_pass_through = true;
             }
             else
-                result.AddRepeated(key.code);
+                AppendOutput(key, KeyState::Repeat);
         }
 
         /// Wrap the output in suppressed modifiers the source did not consume.
@@ -143,24 +144,34 @@ namespace HaKey::Core
         {
             keyboard.Reconcile(physical, is_hot_key,
                 [this](KeyCode code) { result.AddPressed(code); },
-                [this](KeyCode code) { ReleaseOutputIfUnused(code); });
+                [this](KeyCode code) { ReleaseOutputIfUnused({code, KeyState::Up}); });
         }
 
     private:
         /// Press a new output or repeat a held output unless it is a modifier.
-        void PressOutput(KeyCode code) const
+        void PressOutput(Key key) const
         {
-            if (!keyboard.IsOutputHeld(code))
-                result.AddPressed(code);
-            else if (!IsModifier(code))
-                result.AddRepeated(code);
+            if (!keyboard.IsOutputHeld(key.code))
+                AppendOutput(key, KeyState::Down);
+            else if (!IsModifier(key.code))
+                AppendOutput(key, KeyState::Repeat);
+        }
+
+        void AppendOutput(Key key, KeyState state) const
+        {
+#if WINDOWS
+            key.state = state;
+            result.keys.push_back(key);
+#else
+            result.AddKey(key.code, state);
+#endif
         }
 
         /// Emit a release only after the last owner lets go.
-        void ReleaseOutputIfUnused(KeyCode code) const
+        void ReleaseOutputIfUnused(Key key) const
         {
-            if (!keyboard.IsOutputHeld(code))
-                result.AddReleased(code);
+            if (!keyboard.IsOutputHeld(key.code))
+                AppendOutput(key, KeyState::Up);
         }
 
         /// Repeat held outputs and actions in their original binding order.
@@ -178,7 +189,7 @@ namespace HaKey::Core
         /// Release mapped outputs that no other press holds.
         void ReleaseMapping(KeyPress& press) const
         {
-            press.ReleaseOutputs([this](KeyCode code) { ReleaseOutputIfUnused(code); });
+            press.ReleaseOutputs([this](KeyCode code) { ReleaseOutputIfUnused({code, KeyState::Up}); });
         }
     };
 }
