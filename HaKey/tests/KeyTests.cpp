@@ -917,6 +917,25 @@ void MappedModifierSource()
     }
 }
 
+void MappedModifierHeld()
+{
+    struct Layer : Layers::BaseHotKeyLayer
+    {
+        Layer() { RegisterHotKey(F1).Map(LEFTCTRL, A); }
+    };
+
+    KeyDispatcher dispatcher(std::make_unique<Layer>());
+    Keyboard::Check(dispatcher.Process({F1, Down}), {});
+    Keyboard::Check(dispatcher.Process({LEFTCTRL, Down}), {{A, Down}});
+    Keyboard::Check(dispatcher.Process({X, Down}), {{X, Down}});
+    Keyboard::Check(dispatcher.Process({F1, Up}), {});
+    Keyboard::Check(dispatcher.Process({X, Repeat}), {{X, Repeat}});
+    Keyboard::Check(dispatcher.Process({X, Up}), {{X, Up}});
+    Keyboard::Check(dispatcher.Process({Y, Down}), {{Y, Down}});
+    Keyboard::Check(dispatcher.Process({Y, Up}), {{Y, Up}});
+    Keyboard::Check(dispatcher.Process({LEFTCTRL, Up}), {{A, Up}});
+}
+
 void MappedModifierAllowsHotstring()
 {
     struct Layer : Layers::BaseHotKeyLayer
