@@ -3,25 +3,20 @@ module;
 #include <algorithm>
 #include <cassert>
 #include <span>
-#include <utility>
 #include <vector>
 
 export module Core:KeyboardState;
 
 import :Key;
 export import :KeyPress;
-import :KeyResult;
 import KeyCode;
-import KeyState;
 
 namespace HaKey::Core
 {
     export class KeyboardState
     {
-    public:
-        using RepeatAction = KeyPress::RepeatAction;
+        friend class KeyOutput;
 
-    private:
         std::vector<KeyPress> presses;
 
         /// Find the press for a physical key or return presses.end() if absent.
@@ -35,34 +30,26 @@ namespace HaKey::Core
         {
             // A mapping consumes only the modifier press that selected it.
             if (press->modifier_suppressed)
+            {
+                const auto mask = ModifierMask(press->source);
                 for (auto& other : presses)
-                    if (other.consumed_modifier == press->source)
-                        other.consumed_modifier = KeyCode::NONE;
+                    other.consumed_modifiers &= ~mask;
+            }
             return presses.erase(press);
+        }
+
+        KeyPress* GetPress(KeyCode code)
+        {
+            const auto press = FindPress(code);
+            return press == presses.end() ? nullptr : &*press;
         }
 
         /// Return the press for a key that must already be tracked.
         KeyPress& RequirePress(KeyCode code)
         {
-            const auto press = FindPress(code);
-            assert(press != presses.end());
+            auto* press = GetPress(code);
+            assert(press);
             return *press;
-        }
-
-        /// Press a new output or repeat a held output unless it is a modifier.
-        void PressOutput(KeyCode code, KeyResult& result) const
-        {
-            if (!IsOutputHeld(code))
-                result.AddPressed(code);
-            else if (!IsModifier(code))
-                result.AddRepeated(code);
-        }
-
-        /// Emit a release only after the last owner lets go.
-        void ReleaseOutputIfUnused(KeyCode code, KeyResult& result) const
-        {
-            if (!IsOutputHeld(code))
-                result.AddReleased(code);
         }
 
     public:
@@ -119,46 +106,13 @@ namespace HaKey::Core
                 ErasePress(press);
         }
 
-        /// Add a distinct output that repeats and releases with the source.
-        void AddMappedKey(KeyCode source, KeyCode output, KeyResult& result)
-        {
-            auto& press = RequirePress(source);
-            if (press.HasMappedOutput(output))
-                return;
-
-            PressOutput(output, result);
-            press.AddMappedOutput(output);
-        }
-
-        /// Run the action now and optionally repeat it with the source.
-        void SetMappedAction(KeyCode source, RepeatAction action, KeyResult& result, bool repeat = true)
-        {
-            auto& press = RequirePress(source);
-            press.has_mapped_action = true;
-            action(*this, result);
-            press.repeat_action = repeat ? std::move(action) : RepeatAction{};
-        }
-
-        /// Repeat or release the mapping and return whether it handled the event.
-        bool ReplayMapping(const Key& key, KeyResult& result)
-        {
-            auto& press = RequirePress(key.code);
-            if (!press.HasMapping())
-                return false;
-
-            if (key.IsUp())
-                ReleaseMapping(press, result);
-            else
-                RepeatMapping(press, result);
-            return true;
-        }
-
-        /// Prevent a standalone tap and record any modifier consumed by the source.
+        /// Prevent standalone taps for both keys and record any consumed modifier.
         void MarkHotKeyUsed(KeyCode source, KeyCode hotkey)
         {
             RequirePress(hotkey).hotkey_used = true;
-            if (IsModifier(hotkey))
-                RequirePress(source).consumed_modifier = hotkey;
+            auto& press = RequirePress(source);
+            press.hotkey_used = true;
+            press.consumed_modifiers |= ModifierMask(hotkey);
         }
 
         /// Mark the hotkey as used and return whether it was previously unused.
@@ -174,86 +128,37 @@ namespace HaKey::Core
                 RequirePress(code).modifier_suppressed = true;
         }
 
-        /// Forward the original key event while respecting shared output ownership.
-        void SendPassThrough(const Key& key, bool first_down, KeyResult& result)
+        /// Mark the suppressed modifiers used by this source and visit them in press order.
+        void ForEachSuppressedModifier(KeyCode source, auto visit)
         {
-            const auto press = FindPress(key.code);
-            if (press == presses.end())
-            {
-                // Interception may have started while this key was held.
-                if (!IsOutputHeld(key.code))
-                    result.AddKey(key.code, key.state);
-                return;
-            }
-
-            if (!first_down && !press->owns_pass_through)
+            // Most events have no suppressed modifiers and need no source lookup.
+            auto held = std::ranges::find(presses, true, &KeyPress::modifier_suppressed);
+            if (held == presses.end())
                 return;
 
-            if (key.IsUp())
+            const auto* press = GetPress(source);
+            const auto consumed = press ? press->consumed_modifiers : 0;
+            for (; held != presses.end(); ++held)
             {
-                ReleasePassThrough(*press, result);
-                return;
-            }
-
-            if (first_down)
-            {
-                PressOutput(key.code, result);
-                press->owns_pass_through = true;
-            }
-            else
-                result.AddRepeated(key.code);
-        }
-
-        /// Wrap the output in suppressed modifiers the source did not consume.
-        void ApplySuppressedModifiers(KeyCode source, KeyResult& result)
-        {
-            const auto press = FindPress(source);
-            const auto consumed = press == presses.end() ? KeyCode::NONE : press->consumed_modifier;
-            for (KeyPress& held : presses)
-            {
-                if (!held.modifier_suppressed || consumed == held.source)
+                if (!held->modifier_suppressed || (consumed & ModifierMask(held->source)))
                     continue;
-                held.hotkey_used = true;
-                if (!IsOutputHeld(held.source))
-                {
-                    result.keys.emplace(result.keys.begin(), held.source, KeyState::Down);
-                    result.AddReleased(held.source);
-                }
+                held->hotkey_used = true;
+                visit(held->source);
             }
         }
 
         /// Sync tracked presses with held keys without replaying missed taps.
-        void Reconcile(std::span<const KeyCode> physical, KeyResult& result, const auto& is_hot_key)
+        void Reconcile(std::span<const KeyCode> physical, const auto& is_hot_key,
+                       auto on_press, auto on_release)
         {
             // Claim shared outputs before releasing their previous owners.
-            AdoptHeldKeys(physical, result, is_hot_key);
-            ReleaseMissingKeys(physical, result);
+            AdoptHeldKeys(physical, is_hot_key, on_press);
+            ReleaseMissingKeys(physical, on_release);
         }
 
     private:
-        /// Repeat mapped outputs in order, then run the repeat action if present.
-        void RepeatMapping(const KeyPress& press, KeyResult& result) const
-        {
-            press.ForEachOutput([&result](KeyCode code) { result.AddRepeated(code); });
-            if (press.repeat_action)
-                press.repeat_action(*this, result);
-        }
-
-        /// Release mapped outputs that no other press holds.
-        void ReleaseMapping(KeyPress& press, KeyResult& result) const
-        {
-            press.ReleaseOutputs([this, &result](KeyCode code) { ReleaseOutputIfUnused(code, result); });
-        }
-
-        /// Drop pass-through ownership before checking whether to release the key.
-        void ReleasePassThrough(KeyPress& press, KeyResult& result) const
-        {
-            press.owns_pass_through = false;
-            ReleaseOutputIfUnused(press.source, result);
-        }
-
         /// Track newly discovered keys and restore modifiers without replaying taps.
-        void AdoptHeldKeys(std::span<const KeyCode> physical, KeyResult& result, const auto& is_hot_key)
+        void AdoptHeldKeys(std::span<const KeyCode> physical, const auto& is_hot_key, auto on_press)
         {
             for (KeyCode code : physical)
             {
@@ -269,14 +174,14 @@ namespace HaKey::Core
                     press.modifier_suppressed = true;
                 else
                 {
-                    result.AddPressed(code);
+                    on_press(code);
                     press.owns_pass_through = true;
                 }
             }
         }
 
         /// Release missing keys and suppress taps for keys still held.
-        void ReleaseMissingKeys(std::span<const KeyCode> physical, KeyResult& result)
+        void ReleaseMissingKeys(std::span<const KeyCode> physical, auto on_release)
         {
             for (auto press = presses.begin(); press != presses.end();)
             {
@@ -289,9 +194,9 @@ namespace HaKey::Core
                 }
 
                 if (press->owns_pass_through)
-                    ReleasePassThrough(*press, result);
+                    press->ReleasePassThrough(on_release);
                 else if (press->HasMapping())
-                    ReleaseMapping(*press, result);
+                    press->ReleaseOutputs(on_release);
                 press = ErasePress(press);
             }
         }

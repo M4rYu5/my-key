@@ -24,10 +24,10 @@ namespace HaKey::Layers
             }
             else
             {
-                context.keyboard.SendPassThrough(context.key, context.IsFirstDown(), context.result);
+                context.output.SendPassThrough(context.key, context.IsFirstDown());
             }
             if (context.key.IsDownOrRepeat() && !context.result.keys.empty())
-                context.keyboard.ApplySuppressedModifiers(context.key.code, context.result);
+                context.output.ApplySuppressedModifiers(context.key.code);
         }
     };
 } // namespace HaKey::Layers

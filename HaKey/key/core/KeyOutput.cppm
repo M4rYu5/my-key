@@ -1,5 +1,12 @@
+module;
+
+#include <span>
+#include <utility>
+#include <vector>
+
 export module Core:KeyOutput;
 
+import :Key;
 import :KeyboardState;
 import :KeyResult;
 import KeyCode;
@@ -7,16 +14,18 @@ import KeyState;
 
 namespace HaKey::Core
 {
-    /// Generate temporary events without releasing keys held by other presses.
     export class KeyOutput
     {
-        const KeyboardState& keyboard;
+        KeyboardState& keyboard;
         KeyResult& result;
 
     public:
-        KeyOutput(const KeyboardState& keyboard, KeyResult& result)
+        using RepeatAction = KeyPress::RepeatAction;
+
+        KeyOutput(KeyboardState& keyboard, KeyResult& result)
             : keyboard(keyboard), result(result) {}
 
+        /// Generate temporary events without releasing keys held by other presses.
         /// Append one event unless the output key is already held.
         void Send(KeyCode code, KeyState state) const
         {
@@ -46,6 +55,124 @@ namespace HaKey::Core
                 result.AddRepeated(code);
             else
                 result.AddFullKey(code);
+        }
+
+        /// Add a distinct output that repeats and releases with the source.
+        void SendMappedKey(KeyCode source, KeyCode output)
+        {
+            auto& press = keyboard.RequirePress(source);
+            if (press.HasMappedOutput(output))
+                return;
+
+            PressOutput(output);
+            press.AddMapping(output);
+        }
+
+        /// Run the action now and optionally repeat it with the source.
+        void SendMappedAction(KeyCode source, RepeatAction action, bool repeat = true)
+        {
+            auto& press = keyboard.RequirePress(source);
+            action(*this);
+            press.AddMapping(KeyCode::NONE, repeat ? std::move(action) : RepeatAction{});
+        }
+
+        /// Repeat or release the mapping and return whether it handled the event.
+        bool ReplayMapping(const Key& key)
+        {
+            auto& press = keyboard.RequirePress(key.code);
+            if (!press.HasMapping())
+                return false;
+
+            if (key.IsUp())
+                ReleaseMapping(press);
+            else
+                RepeatMapping(press);
+            return true;
+        }
+
+        /// Forward the original key event while respecting shared output ownership.
+        void SendPassThrough(const Key& key, bool first_down)
+        {
+            auto* press = keyboard.GetPress(key.code);
+            if (!press)
+            {
+                // Interception may have started while this key was held.
+                Send(key.code, key.state);
+                return;
+            }
+
+            if (!first_down && !press->owns_pass_through)
+                return;
+
+            if (key.IsUp())
+            {
+                press->ReleasePassThrough([this](KeyCode code) { ReleaseOutputIfUnused(code); });
+                return;
+            }
+
+            if (first_down)
+            {
+                PressOutput(key.code);
+                press->owns_pass_through = true;
+            }
+            else
+                result.AddRepeated(key.code);
+        }
+
+        /// Wrap the output in suppressed modifiers the source did not consume.
+        void ApplySuppressedModifiers(KeyCode source)
+        {
+            keyboard.ForEachSuppressedModifier(source, [this](KeyCode modifier)
+            {
+                if (!keyboard.IsOutputHeld(modifier))
+                {
+                    result.keys.emplace(result.keys.begin(), modifier, KeyState::Down);
+                    result.AddReleased(modifier);
+                }
+            });
+        }
+
+        /// Emit corrective events as the keyboard adopts and releases held keys.
+        void Reconcile(std::span<const KeyCode> physical, const auto& is_hot_key)
+        {
+            keyboard.Reconcile(physical, is_hot_key,
+                [this](KeyCode code) { result.AddPressed(code); },
+                [this](KeyCode code) { ReleaseOutputIfUnused(code); });
+        }
+
+    private:
+        /// Press a new output or repeat a held output unless it is a modifier.
+        void PressOutput(KeyCode code) const
+        {
+            if (!keyboard.IsOutputHeld(code))
+                result.AddPressed(code);
+            else if (!IsModifier(code))
+                result.AddRepeated(code);
+        }
+
+        /// Emit a release only after the last owner lets go.
+        void ReleaseOutputIfUnused(KeyCode code) const
+        {
+            if (!keyboard.IsOutputHeld(code))
+                result.AddReleased(code);
+        }
+
+        /// Repeat held outputs and actions in their original binding order.
+        void RepeatMapping(const KeyPress& press) const
+        {
+            press.ForEachMapping([this](KeyCode code, const RepeatAction& action)
+            {
+                if (code != KeyCode::NONE)
+                    result.AddRepeated(code);
+                else if (action)
+                    action(*this);
+            });
+        }
+
+        /// Release mapped outputs that no other press holds.
+        void ReleaseMapping(KeyPress& press) const
+        {
+            press.ReleaseOutputs([this](KeyCode code) { ReleaseOutputIfUnused(code); });
         }
     };
 }

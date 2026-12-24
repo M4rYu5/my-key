@@ -42,7 +42,7 @@ namespace HaKey
 		{
 			Core::KeyChainHandler::Reset();
 			context.result.Clear();
-			context.keyboard.Reconcile(physical, context.result,
+			context.output.Reconcile(physical,
 				[this](KeyCode code) { return HasHotKey(code); });
 			return finish_output();
 		}
@@ -87,7 +87,7 @@ namespace HaKey
 
 		void OnKey(Core::KeyContext& context) override
 		{
-			if (context.WasKeyDown() && context.keyboard.ReplayMapping(context.key, context.result))
+			if (context.WasKeyDown() && context.output.ReplayMapping(context.key))
 				context.SuppressKey();
 
 			next(context);

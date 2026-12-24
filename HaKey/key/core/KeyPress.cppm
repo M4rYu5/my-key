@@ -7,74 +7,92 @@ module;
 
 export module Core:KeyPress;
 
-import :KeyResult;
 import KeyCode;
 
 namespace HaKey::Core
 {
-    export class KeyboardState;
+    export class KeyOutput;
+
+    constexpr unsigned ModifierMask(KeyCode code)
+    {
+        switch (code)
+        {
+        case KeyCode::LEFTSHIFT:  return 1u << 0;
+        case KeyCode::RIGHTSHIFT: return 1u << 1;
+        case KeyCode::LEFTCTRL:   return 1u << 2;
+        case KeyCode::RIGHTCTRL:  return 1u << 3;
+        case KeyCode::LEFTALT:    return 1u << 4;
+        case KeyCode::RIGHTALT:   return 1u << 5;
+        case KeyCode::LEFTMETA:   return 1u << 6;
+        case KeyCode::RIGHTMETA:  return 1u << 7;
+        default: return 0;
+        }
+    }
 
     constexpr bool IsModifier(KeyCode code)
     {
-        return code == KeyCode::LEFTSHIFT || code == KeyCode::RIGHTSHIFT
-            || code == KeyCode::LEFTCTRL || code == KeyCode::RIGHTCTRL
-            || code == KeyCode::LEFTALT || code == KeyCode::RIGHTALT
-            || code == KeyCode::LEFTMETA || code == KeyCode::RIGHTMETA;
+        return ModifierMask(code) != 0;
     }
 
     struct KeyPress
     {
-        using RepeatAction = std::function<void(const KeyboardState&, KeyResult&)>;
+        using RepeatAction = std::function<void(const KeyOutput&)>;
 
         explicit KeyPress(KeyCode code) : source(code) {}
 
         KeyCode source;
-        RepeatAction repeat_action = nullptr;
-        bool has_mapped_action = false; // One-shot actions still consume repeats and release.
+        unsigned consumed_modifiers = 0;
         bool owns_pass_through = false;
-        KeyCode consumed_modifier = KeyCode::NONE;
         bool modifier_suppressed = false;
         bool hotkey_used = false;
 
         /// Actions count as mappings even when they produce no key output.
         bool HasMapping() const
         {
-            return first_output != KeyCode::NONE || has_mapped_action;
+            return has_mapping;
         }
 
         bool HasMappedOutput(KeyCode code) const
         {
-            if (first_output == KeyCode::NONE)
-                return false;
-            return first_output == code
-                || std::ranges::find(extra_outputs, code) != extra_outputs.end();
+            return code != KeyCode::NONE && (first.output == code
+                || std::ranges::find(rest, code, &Mapping::output) != rest.end());
         }
 
-        void AddMappedOutput(KeyCode code)
+        void AddMapping(KeyCode output, RepeatAction action = {})
         {
-            if (first_output == KeyCode::NONE)
-                first_output = code;
+            if (!has_mapping)
+            {
+                first = {output, std::move(action)};
+                has_mapping = true;
+            }
             else
-                extra_outputs.push_back(code);
+                rest.push_back({output, std::move(action)});
         }
 
-        /// Visit mapped outputs in the order they were added.
-        void ForEachOutput(auto visit) const
+        /// Preserve binding order across held outputs and actions.
+        void ForEachMapping(auto visit) const
         {
-            if (first_output != KeyCode::NONE)
-                visit(first_output);
-            for (KeyCode code : extra_outputs)
-                visit(code);
+            if (has_mapping)
+                visit(first.output, first.action);
+            for (const auto& mapping : rest)
+                visit(mapping.output, mapping.action);
         }
 
         /// Drop ownership of each mapped output before calling release for it.
         void ReleaseOutputs(auto release)
         {
-            const auto first = std::exchange(first_output, KeyCode::NONE);
-            if (first != KeyCode::NONE)
-                release(first);
-            for (KeyCode code : std::exchange(extra_outputs, {}))
-                release(code);
+            if (first.output != KeyCode::NONE)
+                release(std::exchange(first.output, KeyCode::NONE));
+            for (auto& mapping : rest)
+                if (mapping.output != KeyCode::NONE)
+                    release(std::exchange(mapping.output, KeyCode::NONE));
+        }
+
+        /// Drop pass-through ownership before checking whether to release the key.
+        void ReleasePassThrough(auto release)
+        {
+            owns_pass_through = false;
+            release(source);
         }
 
         /// Ownership includes both passed-through and mapped keys.
@@ -86,8 +104,8 @@ namespace HaKey::Core
         /// Return whether the source or any mapped output is a modifier.
         bool HasActiveModifier() const
         {
-            return IsModifier(source) || IsModifier(first_output)
-                || std::ranges::any_of(extra_outputs, IsModifier);
+            return IsModifier(source) || IsModifier(first.output)
+                || std::ranges::any_of(rest, IsModifier, &Mapping::output);
         }
 
         /// Mark the hotkey as used and return true only on its first use for this press.
@@ -97,8 +115,15 @@ namespace HaKey::Core
         }
 
     private:
-        // Most mappings have one output. Only overlapping layers need more.
-        KeyCode first_output = KeyCode::NONE;
-        std::vector<KeyCode> extra_outputs;
+        struct Mapping
+        {
+            KeyCode output = KeyCode::NONE;
+            RepeatAction action;
+        };
+
+        // One-shot actions consume repeats and release even with both fields empty.
+        bool has_mapping = false;
+        Mapping first;
+        std::vector<Mapping> rest;
     };
 }

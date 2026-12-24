@@ -1,6 +1,8 @@
 module;
 
 #include <algorithm>
+#include <cstddef>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -15,74 +17,123 @@ namespace HaKey::Layers
 
     export class BaseHotKeyLayer : public Core::KeyChainHandler
     {
-        using HotKeyHandler = void (*)(Core::KeyContext& context, KeyCode hot_key);
-
     protected:
+        class HotKeyBinding
+        {
+            friend class BaseHotKeyLayer;
+
+            struct Mapping
+            {
+                KeyCode output = KeyCode::NONE;
+                Core::KeyOutput::RepeatAction action;
+                bool repeat = true;
+            };
+
+            const KeyCode hot_key;
+            std::vector<Mapping> mappings;
+
+            // Allocate slots only during registration. Input codes can exceed the table.
+            Mapping& GetOrCreateMapping(KeyCode source)
+            {
+                const auto index = static_cast<std::size_t>(source);
+                if (index >= mappings.size())
+                    mappings.resize(index + 1);
+                return mappings[index];
+            }
+
+            void HandleHotKey(Core::KeyContext& context) const
+            {
+                if (context.key.IsUp() && !context.WasKeyDown())
+                    return;
+
+                context.SuppressKey();
+                // Layers sharing a hotkey also share its single unused tap.
+                if (context.key.IsUp() && context.keyboard.TakeUnusedHotKey(hot_key))
+                    context.output.Tap(hot_key);
+            }
+
+            void ApplyMapping(Core::KeyContext& context) const
+            {
+                const auto source = context.key.code;
+                if (source >= mappings.size())
+                    return;
+
+                const auto& mapping = mappings[source];
+                if (mapping.output != KeyCode::NONE)
+                    context.output.SendMappedKey(source, mapping.output);
+                else if (mapping.action)
+                    context.output.SendMappedAction(source, mapping.action, mapping.repeat);
+                else
+                    return;
+
+                context.keyboard.MarkHotKeyUsed(source, hot_key);
+                context.SuppressKey();
+            }
+
+        public:
+            explicit HotKeyBinding(KeyCode hot_key) : hot_key(hot_key) {}
+            HotKeyBinding(const HotKeyBinding&) = delete;
+            HotKeyBinding& operator=(const HotKeyBinding&) = delete;
+
+            /// Repeat and release the output with the source key.
+            void Map(KeyCode source, KeyCode output)
+            {
+                GetOrCreateMapping(source) = {output};
+            }
+
+            /// Run the action on the initial press and, by default, each repeat.
+            void MapAction(KeyCode source, Core::KeyOutput::RepeatAction action, bool repeat = true)
+            {
+                GetOrCreateMapping(source) = {KeyCode::NONE, std::move(action), repeat};
+            }
+
+            void MapTap(KeyCode source, KeyCode code, KeyCode modifier = KeyCode::NONE, bool repeat = true)
+            {
+                MapAction(source, [code, modifier](const Core::KeyOutput& output)
+                {
+                    output.Tap(code, modifier);
+                }, repeat);
+            }
+        };
+
         BaseHotKeyLayer() = default;
 
-        void RegisterHotKey(KeyCode hot_key, HotKeyHandler map)
+        /// Reuse this layer's binding. The last mapping for each source wins.
+        HotKeyBinding& RegisterHotKey(KeyCode hot_key)
         {
-            bindings.push_back({hot_key, map});
-        }
+            if (auto* existing = FindHotKey(hot_key))
+                return *existing;
 
-        /// Repeat and release the output with the source key.
-        static void Send(KeyCode code, Core::KeyContext& context, KeyCode hot_key)
-        {
-            context.keyboard.AddMappedKey(context.key.code, code, context.result);
-            context.keyboard.MarkHotKeyUsed(context.key.code, hot_key);
-            context.SuppressKey();
-        }
-
-        /// Run the action on the initial press and, by default, each repeat.
-        static void SendAction(Core::KeyboardState::RepeatAction action, Core::KeyContext& context,
-                               KeyCode hot_key, bool repeat = true)
-        {
-            context.keyboard.SetMappedAction(context.key.code, std::move(action), context.result, repeat);
-            context.keyboard.MarkHotKeyUsed(context.key.code, hot_key);
-            context.SuppressKey();
-        }
-
-        static void SendTap(KeyCode code, KeyCode modifier, Core::KeyContext& context,
-                            KeyCode hot_key, bool repeat = true)
-        {
-            SendAction([code, modifier](const Core::KeyboardState& keyboard, Core::KeyResult& result)
-            {
-                Core::KeyOutput{keyboard, result}.Tap(code, modifier);
-            }, context, hot_key, repeat);
+            return *hot_keys.emplace_back(std::make_unique<HotKeyBinding>(hot_key));
         }
 
     public:
         void OnKey(Core::KeyContext& context) final
         {
-            const auto& key = context.key;
-            if (IsHotKey(key.code) && (!key.IsUp() || context.WasKeyDown()))
+            for (const auto& binding : hot_keys)
             {
-                context.SuppressKey();
-                // Layers sharing a hotkey also share its single unused tap.
-                if (key.IsUp() && context.keyboard.TakeUnusedHotKey(key.code))
-                    context.output.Tap(key.code);
+                if (context.key.Is(binding->hot_key))
+                    binding->HandleHotKey(context);
+                else if (context.IsFirstDown() && context.keyboard.IsKeyDown(binding->hot_key))
+                    binding->ApplyMapping(context);
             }
-
-            if (context.IsFirstDown())
-                for (const auto& [hot_key, map] : bindings)
-                    if (!key.Is(hot_key) && context.keyboard.IsKeyDown(hot_key))
-                        map(context, hot_key);
 
             next(context);
         }
 
     private:
-        struct Binding
-        {
-            KeyCode hot_key;
-            HotKeyHandler map;
-        };
+        // Keep references stable when another hotkey is registered.
+        std::vector<std::unique_ptr<HotKeyBinding>> hot_keys;
 
-        std::vector<Binding> bindings;
+        HotKeyBinding* FindHotKey(KeyCode code) const
+        {
+            const auto it = std::ranges::find(hot_keys, code, &HotKeyBinding::hot_key);
+            return it == hot_keys.end() ? nullptr : it->get();
+        }
 
         bool IsHotKey(KeyCode code) const final
         {
-            return std::ranges::find(bindings, code, &Binding::hot_key) != bindings.end();
+            return FindHotKey(code) != nullptr;
         }
     };
 }
