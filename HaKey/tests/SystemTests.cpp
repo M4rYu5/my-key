@@ -21,6 +21,74 @@ void Require(bool condition, const char* message)
         throw std::logic_error(message);
 }
 
+void PartialInjection()
+{
+    System::InjectedKeys output;
+    const Core::Key keys[] = {{LEFTCTRL, Down}, {J, Down}, {J, Up}, {LEFTCTRL, Up}};
+    std::size_t offset = 0;
+    output.Send(keys, [&](auto remaining) {
+        Require(remaining.data() == keys + offset && remaining.size() == 4 - offset,
+                "Expected only the unaccepted suffix");
+        offset += 2;
+        return 2;
+    });
+    Require(offset == 4, "Incomplete delivery");
+    Require(output.ReleaseAll([](auto) { return 0; }), "Attempted to release a key twice");
+}
+
+void ExcessInjectionCount()
+{
+    System::InjectedKeys output;
+    const Core::Key keys[] = {{J, Down}};
+    try
+    {
+        output.Send(keys, [](auto batch) { return batch.size() + 1; });
+    }
+    catch (const std::runtime_error&)
+    {
+        Require(output.ReleaseAll([](auto) { return 0; }), "Invalid count recorded a held key");
+        return;
+    }
+    throw std::logic_error("Accepted more events than submitted");
+}
+
+void FailedInjection()
+{
+    System::InjectedKeys output;
+    const Core::Key initial[] = {{LEFTCTRL, Down}};
+    output.Send(initial, [](auto batch) { return batch.size(); });
+    const Core::Key keys[] = {{J, Down}, {J, Repeat}, {J, Up}, {X, Down}};
+    int calls = 0;
+    bool failed = false;
+    try
+    {
+        output.Send(keys, [&](auto) {
+            Require(++calls <= 2, "Retried injection without progress");
+            return calls == 1 ? 2 : 0;
+        });
+    }
+    catch (const std::runtime_error&)
+    {
+        failed = true;
+    }
+    Require(failed && calls == 2, "Injection failure was not reported");
+
+    std::vector<KeyCode> attempted;
+    const bool released = output.ReleaseAll([&](auto batch) {
+        Require(batch.size() == 1 && batch.front().IsUp(), "Expected an individual release");
+        attempted.push_back(batch.front().code);
+        return attempted.size() == 1 ? 0 : 1;
+    });
+    Require(!released, "Failed cleanup was not reported");
+    Require(attempted == std::vector<KeyCode>{J, LEFTCTRL}, "Incorrect set of held keys");
+    attempted.clear();
+    Require(output.ReleaseAll([&](auto batch) {
+        attempted.push_back(batch.front().code);
+        return 1;
+    }), "Retry failed");
+    Require(attempted == std::vector<KeyCode>{J}, "Expected only the rejected release to be retried");
+}
+
 #if LINUX
 void LinuxLockLedCapabilities()
 {

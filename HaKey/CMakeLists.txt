@@ -57,7 +57,10 @@ if(BUILD_TESTING)
     endfunction()
 
     add_hakey_tests(KeyTests DroppedInput UnmatchedRepeats)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_hakey_tests(SystemTests LinuxLockLedCapabilities LinuxLockLedReadFailure LinuxShortWrite LinuxWriteFailure)
-    endif()
+    add_hakey_tests(SystemTests
+        LinuxLockLedCapabilities
+        LinuxLockLedReadFailure
+        LinuxShortWrite
+        LinuxWriteFailure
+    )
 endif()

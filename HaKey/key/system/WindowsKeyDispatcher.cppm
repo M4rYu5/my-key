@@ -1,9 +1,12 @@
 module;
 #if WINDOWS
 
+#include <exception>
 #include <functional>
 #include <iostream>
 #include <span>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -13,49 +16,91 @@ export module System:Windows;
 
 #if WINDOWS
 import :System;
+import :InjectedKeys;
+import KeyCode;
 import KeyState;
 import Core;
 
 namespace HaKey::System
 {
-	namespace WindowsHooks
+	class KeyboardHook
 	{
-		// Keyboard hook handle
-		HHOOK hKeyboardHook;
-		std::function<void(Core::Key)> on_key;
+		// Windows invokes a low-level keyboard hook on the thread that installed it.
+		inline static thread_local KeyboardHook* active = nullptr;
+		const std::function<void(Core::Key)>& on_key;
+		HHOOK handle;
+		std::exception_ptr failure;
 
-		// Low-level keyboard hook procedure
-		LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam)
+		static LRESULT CALLBACK KeyboardProc(int code, WPARAM message, LPARAM data)
 		{
-			if (nCode == HC_ACTION)
+			if (code != HC_ACTION || !active || active->failure)
+				return CallNextHookEx(nullptr, code, message, data);
+
+			const auto& event = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+			const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+			const bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
+			// Pass injected events through so SendInput cannot trigger another mapping.
+			if ((event.flags & LLKHF_INJECTED) || (!down && !up))
+				return CallNextHookEx(nullptr, code, message, data);
+
+			try
 			{
-				KBDLLHOOKSTRUCT* pKeyBoard = (KBDLLHOOKSTRUCT*)lParam;
-
-				if (!(pKeyBoard->flags & LLKHF_INJECTED /*Ignore events sent by SendInput to avoid recursion*/)
-					&& (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN || wParam == WM_KEYUP || wParam == WM_SYSKEYUP))
-				{
-					HaKey::Core::Key key((int)pKeyBoard->vkCode, wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN ? KeyState::Down : KeyState::Up);
-					if (on_key)
-						on_key(key);
-					return 1;
-				}
+				active->on_key({static_cast<KeyCode>(event.vkCode), down ? KeyState::Down : KeyState::Up});
 			}
-
-			return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+			catch (...)
+			{
+				// Return through the native callback before reporting the failure.
+				active->failure = std::current_exception();
+				PostQuitMessage(1);
+			}
+			return 1;
 		}
-	} //namespace WindowsHooks
+
+	public:
+		explicit KeyboardHook(const std::function<void(Core::Key)>& callback) : on_key(callback)
+		{
+			if (active)
+				throw std::logic_error("A keyboard hook is already active on this thread");
+			handle = SetWindowsHookEx(WH_KEYBOARD_LL, KeyboardProc, nullptr, 0);
+			if (!handle)
+				throw std::runtime_error("Cannot install keyboard hook");
+			active = this;
+		}
+
+		KeyboardHook(const KeyboardHook&) = delete;
+		KeyboardHook& operator=(const KeyboardHook&) = delete;
+
+		~KeyboardHook()
+		{
+			active = nullptr;
+			UnhookWindowsHookEx(handle);
+		}
+
+		void Run()
+		{
+			MSG message;
+			int status;
+			while ((status = GetMessage(&message, nullptr, 0, 0)) > 0)
+			{
+				TranslateMessage(&message);
+				DispatchMessage(&message);
+			}
+			if (failure)
+				std::rethrow_exception(failure);
+			if (status < 0)
+				throw std::runtime_error("Cannot read keyboard messages");
+		}
+	};
 
 	export class WindowsKeyDispatcher : public ISystemKeyDispatcher
 	{
-	private:
-		std::vector<INPUT> ev_batch;
+		std::vector<INPUT> output_events;
+		InjectedKeys injected_keys;
 
 	public:
-		/// @brief Only one instance at a time is supported.
-		WindowsKeyDispatcher(std::function<void(Core::Key)> on_key) : ISystemKeyDispatcher(on_key)
+		WindowsKeyDispatcher(std::function<void(Core::Key)> on_key) : ISystemKeyDispatcher(std::move(on_key))
 		{
-			ev_batch.reserve(100);
-			WindowsHooks::on_key = on_key;
+			output_events.reserve(100);
 		}
 
 		static Core::KeyToggleState ReadToggles()
@@ -65,45 +110,48 @@ namespace HaKey::System
 
 		void Listen() override
 		{
-			// Install the hook
-			WindowsHooks::hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, WindowsHooks::LowLevelKeyboardProc, NULL, 0);
-
-			if (WindowsHooks::hKeyboardHook == NULL)
+			constexpr auto release_error = "SendInput could not release all injected keys";
+			try
 			{
-				std::cerr << "Failed to hook!" << std::endl;
-				return;
+				KeyboardHook hook(on_key);
+				hook.Run();
 			}
-
-			// Run message loop
-			MSG msg;
-			while (GetMessage(&msg, NULL, 0, 0))
+			catch (...)
 			{
-				TranslateMessage(&msg);
-				DispatchMessage(&msg);
+				// Preserve the original failure if cleanup also fails.
+				if (!release_injected_keys())
+					std::cerr << release_error << '\n';
+				throw;
 			}
-
-			UnhookWindowsHookEx(WindowsHooks::hKeyboardHook);
+			if (!release_injected_keys())
+				throw std::runtime_error(release_error);
 		}
 
 		void Send(std::span<const Core::Key> events) override
 		{
-			ev_batch.clear();
-			for (const Core::Key& key : events)
-			{
-				INPUT input = {};
-				input.type = INPUT_KEYBOARD;
-				input.ki.wVk = key.code;
-				input.ki.dwFlags = (key.state == KeyState::Up) ? KEYEVENTF_KEYUP : 0;
-
-				ev_batch.push_back(input);
-			}
-			// write events
-			SendInput(ev_batch.size(), ev_batch.data(), sizeof(INPUT));
+			injected_keys.Send(events, [this](auto keys) { return submit(keys); });
 		}
 
-		~WindowsKeyDispatcher() override
+	private:
+		bool release_injected_keys()
 		{
-			WindowsHooks::on_key = nullptr;
+			const auto send = [this](auto keys) { return submit(keys); };
+			// ReleaseAll retains rejected releases for one retry.
+			return injected_keys.ReleaseAll(send) || injected_keys.ReleaseAll(send);
+		}
+
+		UINT submit(std::span<const Core::Key> events)
+		{
+			output_events.clear();
+			for (const auto& key : events)
+			{
+				INPUT input{};
+				input.type = INPUT_KEYBOARD;
+				input.ki.wVk = static_cast<WORD>(key.code);
+				input.ki.dwFlags = key.IsUp() ? KEYEVENTF_KEYUP : 0;
+				output_events.push_back(input);
+			}
+			return SendInput(static_cast<UINT>(output_events.size()), output_events.data(), sizeof(INPUT));
 		}
 	};
 }
