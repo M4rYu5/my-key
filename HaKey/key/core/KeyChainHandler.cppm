@@ -20,6 +20,9 @@ namespace HaKey::Core {
 		/// Return whether this layer treats the key as a hotkey.
 		virtual bool IsHotKey(KeyCode) const { return false; }
 
+		/// Declare generated keys that the output device needs to advertise.
+		virtual void AppendOutputKeys(std::vector<KeyCode>&) const {}
+
 		virtual void CheckAndAppendTriggers(std::vector<const std::string*>&) const {}
 
 		void ValidateHotstrings() const {
@@ -41,6 +44,12 @@ namespace HaKey::Core {
 	public:
 		/// Handle the key event. You have to call next(context), for key propagation.
 		virtual void OnKey(KeyContext& context) = 0;
+
+		void CollectOutputKeys(std::vector<KeyCode>& codes) const {
+			AppendOutputKeys(codes);
+			if (_next)
+				_next->CollectOutputKeys(codes);
+		}
 
 		/// Add a new handler
 		void Add(std::unique_ptr<KeyChainHandler> k) {

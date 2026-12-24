@@ -107,6 +107,9 @@ Settings are saved in `$XDG_CONFIG_HOME/HaKey/settings.ini`
 device_path = "/dev/input/by-id/usb-BY_Tech_Gaming_Keyboard-event-kbd"
 ```
 
+If a custom action generates key codes above 255, declare them in the layer's
+`AppendOutputKeys()` so the virtual keyboard can advertise them.
+
 ## Linux troubleshooting
 
 ### Input and uinput permissions

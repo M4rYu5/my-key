@@ -58,11 +58,13 @@ namespace HaKey
 			} session{*this};
 
 #if LINUX
+			std::vector<KeyCode> output_keys;
+			CollectOutputKeys(output_keys);
 			System::LinuxKeyDispatcher dispatcher(
 				[this, &dispatcher](Core::Key key) { dispatcher.Send(Process(key)); },
 				[this] { Reset(); },
 				[this, &dispatcher](std::span<const KeyCode> keys) { dispatcher.Send(Reconcile(keys)); },
-				context.toggles);
+				context.toggles, output_keys);
 #elif WINDOWS
 			System::WindowsKeyDispatcher dispatcher([this, &dispatcher](Core::Key key) {
 				context.toggles = System::WindowsKeyDispatcher::ReadToggles();

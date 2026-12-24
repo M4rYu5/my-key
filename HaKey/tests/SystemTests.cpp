@@ -3,6 +3,7 @@
 #include <vector>
 
 #if LINUX
+#include <algorithm>
 #include <cerrno>
 #include <linux/input.h>
 #include <system_error>
@@ -11,6 +12,7 @@
 import Core;
 import KeyCode;
 import KeyState;
+import Layers;
 import System;
 
 using namespace HaKey;
@@ -200,6 +202,44 @@ void FailedInjection()
 }
 
 #if LINUX
+void LinuxExtendedKeyCodes()
+{
+    struct Layer : Layers::BaseHotKeyLayer
+    {
+        Layer()
+        {
+            auto& binding = RegisterHotKey(F1);
+            binding.Map(A, static_cast<KeyCode>(KEY_FN));
+            binding.MapTap(B, static_cast<KeyCode>(KEY_MACRO1));
+        }
+    };
+    Layer layer;
+    std::vector<KeyCode> generated;
+    layer.CollectOutputKeys(generated);
+
+    std::vector<unsigned> enabled;
+    int queries = 0;
+    const bool queried = System::EnableLinuxKeyCodes([&](unsigned long request, unsigned long* bits) {
+        constexpr unsigned word_bits = sizeof(*bits) * 8;
+        const auto bytes = ((KEY_CNT + word_bits - 1) / word_bits) * sizeof(*bits);
+        Require(request == EVIOCGBIT(EV_KEY, bytes), "Expected the selected device's key capabilities");
+        Require(++queries <= 2, "Retried the capability query without progress");
+        if (queries == 1)
+        {
+            errno = EINTR;
+            return -1;
+        }
+        for (auto code : {KEY_A, KEY_ZOOMIN, KEY_MAX})
+            bits[code / word_bits] |= 1UL << (code % word_bits);
+        return static_cast<int>(bytes);
+    }, generated, [&](unsigned code) { enabled.push_back(code); });
+
+    Require(queried && queries == 2, "Did not read the supported key codes");
+    for (auto code : {KEY_A, KEY_F12, KEY_FN, KEY_ZOOMIN, KEY_MACRO1, KEY_MAX})
+        Require(std::ranges::count(enabled, unsigned(code)) == 1, "Expected each supported output exactly once");
+    Require(std::ranges::find(enabled, KEY_MACRO2) == enabled.end(), "Advertised an unsupported extended key");
+}
+
 void LinuxLockLedCapabilities()
 {
     constexpr auto caps = 1UL << LED_CAPSL;

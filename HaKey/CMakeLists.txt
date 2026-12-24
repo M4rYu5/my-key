@@ -58,6 +58,7 @@ if(BUILD_TESTING)
 
     add_hakey_tests(KeyTests DroppedInput UnmatchedRepeats)
     add_hakey_tests(SystemTests
+        LinuxExtendedKeyCodes
         LinuxLockLedCapabilities
         LinuxLockLedReadFailure
         LinuxShortWrite

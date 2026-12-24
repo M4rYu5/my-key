@@ -25,8 +25,10 @@ namespace HaKey::Layers
             struct Mapping
             {
                 KeyCode output = KeyCode::NONE;
+                KeyCode tap_output = KeyCode::NONE;
                 Core::KeyOutput::RepeatAction action;
                 bool repeat = true;
+                KeyCode tap_modifier = KeyCode::NONE;
             };
 
             const KeyCode hot_key;
@@ -84,20 +86,34 @@ namespace HaKey::Layers
             /// Run the action on the initial press and, by default, each repeat.
             void MapAction(KeyCode source, Core::KeyOutput::RepeatAction action, bool repeat = true)
             {
-                GetOrCreateMapping(source) = {KeyCode::NONE, std::move(action), repeat};
+                GetOrCreateMapping(source) = {KeyCode::NONE, KeyCode::NONE, std::move(action), repeat};
             }
 
             /// Tap the key with an optional modifier on the initial press and, by default, each repeat.
             void MapTap(KeyCode source, KeyCode code, KeyCode modifier = KeyCode::NONE, bool repeat = true)
             {
-                MapAction(source, [code, modifier](const Core::KeyOutput& output)
+                GetOrCreateMapping(source) = {KeyCode::NONE, code, [code, modifier](const Core::KeyOutput& output)
                 {
                     output.Tap(code, modifier);
-                }, repeat);
+                }, repeat, modifier};
             }
         };
 
         BaseHotKeyLayer() = default;
+
+        void AppendOutputKeys(std::vector<KeyCode>& codes) const override
+        {
+            for (const auto& binding : hot_keys)
+                for (const auto& mapping : binding->mappings)
+                {
+                    if (mapping.output != KeyCode::NONE)
+                        codes.push_back(mapping.output);
+                    if (mapping.tap_output != KeyCode::NONE)
+                        codes.push_back(mapping.tap_output);
+                    if (mapping.tap_modifier != KeyCode::NONE)
+                        codes.push_back(mapping.tap_modifier);
+                }
+        }
 
         /// Reuse this layer's binding. The last mapping for each source wins.
         HotKeyBinding& RegisterHotKey(KeyCode hot_key)
