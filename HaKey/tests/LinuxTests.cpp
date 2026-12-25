@@ -1,208 +1,20 @@
-#include <span>
-#include <stdexcept>
-#include <string>
-#include <vector>
+#include "Keyboard.h"
+#include "Require.h"
 
-#if LINUX
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <linux/input.h>
-#include <system_error>
-#endif
+#include <span>
+#include <string>
+#include <sys/types.h>
+#include <vector>
 
-import Core;
-import KeyCode;
-import KeyState;
 import Layers;
 import System;
 
 using namespace HaKey;
 
-void Require(bool condition, const char* message)
-{
-    if (!condition)
-        throw std::logic_error(message);
-}
-
-void PartialInjection()
-{
-    System::InjectedKeys output;
-    const Core::Key keys[] = {{LEFTCTRL, Down}, {J, Down}, {J, Up}, {LEFTCTRL, Up}};
-    std::size_t offset = 0;
-    output.Send(keys, [&](auto remaining) {
-        Require(remaining.data() == keys + offset && remaining.size() == 4 - offset,
-                "Expected only the unaccepted suffix");
-        offset += 2;
-        return 2;
-    });
-    Require(offset == 4, "Incomplete delivery");
-    Require(output.ReleaseAll([](auto) { return 0; }), "Attempted to release a key twice");
-}
-
-void EmptyInjection()
-{
-    System::InjectedKeys output;
-    output.Send({}, [](auto) -> std::size_t {
-        throw std::logic_error("Submitted an intentionally suppressed key");
-    });
-}
-
-void CompleteInjectionFailure()
-{
-    System::InjectedKeys output;
-    const Core::Key initial[] = {{LEFTCTRL, Down}};
-    output.Send(initial, [](auto batch) { return batch.size(); });
-
-    const Core::Key keys[] = {{J, Down}};
-    int calls = 0;
-    try
-    {
-        output.Send(keys, [&](auto) {
-            Require(++calls == 1, "Retried injection without progress");
-            return 0;
-        });
-    }
-    catch (const System::InjectionError& error)
-    {
-        Require(error.accepted == 0, "Counted events from a previous batch");
-        Require(error.ShouldPassThrough(), "Dropped physical key after complete injection failure");
-        return;
-    }
-    throw std::logic_error("Complete injection failure was not reported");
-}
-
-void ForwardedReleaseAfterInjectionFailure()
-{
-    System::InjectedKeys output;
-    const Core::Key initial[] = {{LEFTCTRL, Down}, {J, Down}};
-    output.Send(initial, [](auto batch) { return batch.size(); });
-    const Core::Key release[] = {{J, Up}};
-    try
-    {
-        output.Send(release, [](auto) { return 0; });
-        throw std::logic_error("Failed release was not reported");
-    }
-    catch (const System::InjectionError& error)
-    {
-        Require(error.ShouldPassThrough(), "Expected to forward the physical release");
-        Require(output.ForwardPhysical(release[0], [] { return 0; }) == 0, "Release was blocked");
-    }
-
-    std::vector<KeyCode> attempted;
-    Require(output.ReleaseAll([&](auto batch) {
-        attempted.push_back(batch.front().code);
-        return 1;
-    }), "Cleanup failed");
-    Require(attempted == std::vector<KeyCode>{LEFTCTRL}, "Cleanup repeated the forwarded release");
-}
-
-void ForwardedPhysicalPress()
-{
-    System::InjectedKeys output;
-    const Core::Key initial[] = {{LEFTCTRL, Down}, {LEFT, Down}};
-    output.Send(initial, [](auto batch) { return batch.size(); });
-    Require(output.ForwardPhysical({LEFT, Down}, [] { return 0; }) == 0, "Physical press was blocked");
-
-    std::vector<KeyCode> attempted;
-    Require(output.ReleaseAll([&](auto batch) {
-        attempted.push_back(batch.front().code);
-        return 1;
-    }), "Cleanup failed");
-    Require(attempted == std::vector<KeyCode>{LEFTCTRL}, "Cleanup should release only the injected modifier");
-}
-
-void BlockedPhysicalPress()
-{
-    System::InjectedKeys output;
-    const Core::Key initial[] = {{LEFT, Down}};
-    output.Send(initial, [](auto batch) { return batch.size(); });
-    Require(output.ForwardPhysical({LEFT, Down}, [] { return 1; }) == 1, "Lost downstream hook result");
-
-    int releases = 0;
-    Require(output.ReleaseAll([&](auto batch) {
-        Require(batch.front().Is(LEFT) && batch.front().IsUp(), "Unexpected cleanup event");
-        ++releases;
-        return 1;
-    }), "Cleanup failed");
-    Require(releases == 1, "Blocked press should leave the injected key held");
-}
-
-void BlockedPhysicalRelease()
-{
-    System::InjectedKeys output;
-    const Core::Key initial[] = {{J, Down}};
-    output.Send(initial, [](auto batch) { return batch.size(); });
-    Require(output.ForwardPhysical({J, Up}, [] { return 1; }) == 1, "Lost downstream hook result");
-    Require(output.ForwardPhysical({X, Down}, [] { return 0; }) == 0, "Physical press was blocked");
-
-    std::vector<KeyCode> attempted;
-    Require(output.ReleaseAll([&](auto batch) {
-        attempted.push_back(batch.front().code);
-        return 1;
-    }), "Cleanup failed");
-    Require(attempted == std::vector<KeyCode>{J}, "Expected only the blocked release to need cleanup");
-}
-
-void ExcessInjectionCount()
-{
-    System::InjectedKeys output;
-    const Core::Key keys[] = {{J, Down}};
-    try
-    {
-        output.Send(keys, [](auto batch) { return batch.size() + 1; });
-    }
-    catch (const System::InjectionError&)
-    {
-        throw std::logic_error("Invalid count treated as a known delivery count");
-    }
-    catch (const std::runtime_error&)
-    {
-        Require(output.ReleaseAll([](auto) { return 0; }), "Invalid count recorded a held key");
-        return;
-    }
-    throw std::logic_error("Accepted more events than submitted");
-}
-
-void FailedInjection()
-{
-    System::InjectedKeys output;
-    const Core::Key initial[] = {{LEFTCTRL, Down}};
-    output.Send(initial, [](auto batch) { return batch.size(); });
-    const Core::Key keys[] = {{J, Down}, {J, Repeat}, {J, Up}, {X, Down}};
-    int calls = 0;
-    bool failed = false;
-    try
-    {
-        output.Send(keys, [&](auto) {
-            Require(++calls <= 3, "Retried injection without progress");
-            return calls <= 2 ? 1 : 0;
-        });
-    }
-    catch (const System::InjectionError& error)
-    {
-        Require(error.accepted == 2, "Expected cumulative delivery across retries");
-        Require(!error.ShouldPassThrough(), "Passed physical key through after partial injection");
-        failed = true;
-    }
-    Require(failed && calls == 3, "Injection failure was not reported");
-
-    std::vector<KeyCode> attempted;
-    const bool released = output.ReleaseAll([&](auto batch) {
-        Require(batch.size() == 1 && batch.front().IsUp(), "Expected an individual release");
-        attempted.push_back(batch.front().code);
-        return attempted.size() == 1 ? 0 : 1;
-    });
-    Require(!released, "Failed cleanup was not reported");
-    Require(attempted == std::vector<KeyCode>{J, LEFTCTRL}, "Incorrect set of held keys");
-    attempted.clear();
-    Require(output.ReleaseAll([&](auto batch) {
-        attempted.push_back(batch.front().code);
-        return 1;
-    }), "Retry failed");
-    Require(attempted == std::vector<KeyCode>{J}, "Expected only the rejected release to be retried");
-}
-
-#if LINUX
 void LinuxExtendedKeyCodes()
 {
     struct Layer : Layers::BaseHotKeyLayer
@@ -449,6 +261,32 @@ void LinuxInputBatchReadFailure()
     }
 }
 
+void DroppedInput()
+{
+    System::LinuxInputSync sync;
+    using Action = System::LinuxInputSync::Action;
+    if (sync.Observe(EV_KEY, KEY_A) != Action::Forward ||
+        sync.Observe(EV_SYN, SYN_DROPPED) != Action::Ignore ||
+        sync.Observe(EV_KEY, KEY_A) != Action::Ignore ||
+        sync.Observe(EV_SYN, SYN_DROPPED) != Action::Ignore ||
+        sync.Observe(EV_LED, LED_CAPSL) != Action::Ignore ||
+        sync.Observe(EV_SYN, SYN_REPORT) != Action::Reconcile ||
+        sync.Observe(EV_KEY, KEY_B) != Action::Forward ||
+        sync.Observe(EV_SYN, SYN_REPORT) != Action::Forward)
+        throw std::runtime_error("Incorrect input recovery boundary");
+}
+
+void UnmatchedRepeats()
+{
+    Keyboard k;
+    k.Expect(J, Repeat, {{J, Repeat}});
+    k.Expect(J, Up, {{J, Up}});
+    k.Expect(CAPSLOCK, Down, {});
+    k.Expect(J, Down, {{LEFT, Down}});
+    k.Expect(LEFT, Repeat, {});
+    k.Expect(J, Up, {{LEFT, Up}});
+}
+
 void LinuxShortWrite()
 {
     const input_event events[3]{};
@@ -466,6 +304,80 @@ void LinuxShortWrite()
         return calls == 2 ? sizeof(input_event) : remaining.size_bytes();
     });
     Require(calls == 3, "Not all events were written");
+}
+
+void LinuxHotstringOutput()
+{
+    auto dispatcher = MakeDefaultDispatcher();
+    for (auto code : {N_4, V, I, D})
+    {
+        dispatcher.Process({code, Down});
+        if (code != D)
+            dispatcher.Process({code, Up});
+    }
+    const std::span<const Core::Key> expansion = dispatcher.Process({D, Up});
+    Require(expansion.size() > 64, "Expected a long hotstring expansion");
+
+    // Test the empty, ordinary, exact-boundary and long output paths.
+    constexpr std::size_t batch_size = 24;
+    for (auto count : {std::size_t{0}, std::size_t{1}, batch_size, batch_size + 1, 2 * batch_size, expansion.size()})
+    {
+        const auto keys = expansion.first(count);
+        std::size_t delivered = 0;
+        std::size_t writes = 0;
+        std::size_t pauses = 0;
+        System::LinuxKeyOutput output;
+        std::chrono::steady_clock::time_point time{};
+        output.Write(keys, [&](std::span<const input_event> batch) {
+            Require(writes == pauses, "Missing inter-batch callback");
+            ++writes;
+            Require(batch.size() == 2 * std::min(batch_size, count - delivered),
+                    "Expected a bounded batch of complete key frames");
+            for (std::size_t i = 0; i < batch.size(); i += 2)
+            {
+                const auto& key = keys[delivered++];
+                Require(batch[i].type == EV_KEY && batch[i].code == key.code && batch[i].value == key.state,
+                        "Changed the order or value of a replacement key");
+                Require(batch[i + 1].type == EV_SYN && batch[i + 1].code == SYN_REPORT && batch[i + 1].value == 0,
+                        "Missing key frame boundary");
+            }
+        }, [&] { return time; }, [&](auto deadline) {
+            Require(deadline == time + std::chrono::microseconds{150}, "Unexpected output delay");
+            time = deadline;
+            Require(delivered < count && pauses + 1 == writes, "Unexpected inter-batch callback");
+            ++pauses;
+        });
+        Require(delivered == count && writes == (count + batch_size - 1) / batch_size, "Truncated output");
+        Require(pauses == (writes ? writes - 1 : 0), "Incorrect inter-batch callback count");
+    }
+}
+
+void LinuxConsecutiveOutput()
+{
+    using namespace std::chrono;
+    System::LinuxKeyOutput output;
+    steady_clock::time_point time{};
+    std::vector<std::size_t> batches;
+    std::vector<steady_clock::duration> waits;
+    const auto send = [&](std::size_t count) {
+        const std::vector<Core::Key> keys(count, {A, Down});
+        output.Write(keys, [&](auto batch) { batches.push_back(batch.size() / 2); },
+            [&] { return time; }, [&](auto deadline) {
+                waits.push_back(deadline - time);
+                time = deadline;
+            });
+    };
+    send(20);
+    send(4);
+    send(0);
+    Require(waits.empty(), "Paused without pending keys");
+    time += microseconds{50};
+    send(25);
+    time += microseconds{150};
+    send(24);
+    Require(batches == std::vector<std::size_t>{20, 4, 24, 1, 24}, "Incorrect burst boundaries");
+    Require(waits == std::vector<steady_clock::duration>{microseconds{100}, microseconds{150}},
+            "Did not account for elapsed time between sends");
 }
 
 void LinuxWriteFailure()
@@ -490,4 +402,3 @@ void LinuxWriteFailure()
         Require(failed, "Failed or misaligned write was accepted");
     }
 }
-#endif

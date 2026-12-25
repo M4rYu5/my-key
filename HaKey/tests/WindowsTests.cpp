@@ -1,6 +1,7 @@
+#include "Require.h"
+
 #include <initializer_list>
 #include <memory>
-#include <stdexcept>
 
 #include <windows.h>
 
@@ -11,12 +12,6 @@ import KeyState;
 import System;
 
 using namespace HaKey;
-
-static void Require(bool condition, const char* message)
-{
-    if (!condition)
-        throw std::logic_error(message);
-}
 
 void ExtendedWindowsKeys()
 {
