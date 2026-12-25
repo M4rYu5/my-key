@@ -319,7 +319,7 @@ void LinuxHotstringOutput()
     Require(expansion.size() > 64, "Expected a long hotstring expansion");
 
     // Test the empty, ordinary, exact-boundary and long output paths.
-    constexpr std::size_t batch_size = 24;
+    constexpr std::size_t batch_size = 16;
     for (auto count : {std::size_t{0}, std::size_t{1}, batch_size, batch_size + 1, 2 * batch_size, expansion.size()})
     {
         const auto keys = expansion.first(count);
@@ -367,15 +367,15 @@ void LinuxConsecutiveOutput()
                 time = deadline;
             });
     };
-    send(20);
+    send(12);
     send(4);
     send(0);
     Require(waits.empty(), "Paused without pending keys");
     time += microseconds{50};
-    send(25);
+    send(17);
     time += microseconds{150};
-    send(24);
-    Require(batches == std::vector<std::size_t>{20, 4, 24, 1, 24}, "Incorrect burst boundaries");
+    send(16);
+    Require(batches == std::vector<std::size_t>{12, 4, 16, 1, 16}, "Incorrect burst boundaries");
     Require(waits == std::vector<steady_clock::duration>{microseconds{100}, microseconds{150}},
             "Did not account for elapsed time between sends");
 }

@@ -155,7 +155,7 @@ namespace HaKey::System
 	// exceed the burst limit, and credit time already spent between calls.
 	export class LinuxKeyOutput
 	{
-		static constexpr std::size_t batch_size = 24;
+		static constexpr std::size_t batch_size = 16;
 		static constexpr auto delay = std::chrono::microseconds{150};
 
 		using Clock = std::chrono::steady_clock;
