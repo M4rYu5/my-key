@@ -2,6 +2,7 @@ module;
 
 #if LINUX
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -150,6 +151,56 @@ namespace HaKey::System
 		}
 	}
 
+	// Count transitions across Send calls. Wait only when the next key would
+	// exceed the burst limit, and credit time already spent between calls.
+	export class LinuxKeyOutput
+	{
+		static constexpr std::size_t batch_size = 24;
+		static constexpr auto delay = std::chrono::microseconds{150};
+
+		using Clock = std::chrono::steady_clock;
+		Clock::time_point resume_at{};
+		std::size_t sent = 0;
+
+	public:
+		void Write(std::span<const Core::Key> keys, auto write_batch, auto now, auto sleep_until)
+		{
+			input_event buffer[2 * batch_size];
+			Write(keys, write_batch, now, sleep_until, buffer, delay);
+		}
+
+		// The benchmark supplies its own buffer and delay to exercise the same writer.
+		void Write(std::span<const Core::Key> keys, auto write_batch, auto now, auto sleep_until,
+			std::span<input_event> buffer, std::chrono::microseconds batch_delay)
+		{
+			const auto capacity = buffer.size() / 2;
+			if (!capacity)
+				throw std::invalid_argument("Output buffer needs room for a key and synchronization event");
+			while (!keys.empty())
+			{
+				if (sent && now() >= resume_at)
+					sent = 0;
+				if (sent >= capacity)
+				{
+					sleep_until(resume_at);
+					sent = 0;
+				}
+
+				const auto count = std::min(keys.size(), capacity - sent);
+				std::size_t size = 0;
+				for (const auto& key : keys.first(count))
+				{
+					buffer[size++] = {.type = EV_KEY, .code = key.code, .value = key.state};
+					buffer[size++] = {.type = EV_SYN, .code = SYN_REPORT};
+				}
+				write_batch(std::span<const input_event>{buffer.first(size)});
+				sent += count;
+				resume_at = now() + batch_delay;
+				keys = keys.subspan(count);
+			}
+		}
+	};
+
 	// After queue overflow evdev data is unreliable through the next SYN_REPORT.
 	export class LinuxInputSync
 	{
@@ -218,11 +269,11 @@ namespace HaKey::System
 
 		int input_fd = -1;
 		int uinput_fd = -1;
-		std::vector<input_event> output_events;
 		std::function<void()> reset_state;
 		std::function<void(std::span<const KeyCode>)> reconcile;
 		Core::KeyToggleState& toggles;
 		std::span<const KeyCode> generated_keys;
+		LinuxKeyOutput output;
 
 		// Each selection owns both devices, including partially completed setup.
 		struct DeviceSession
@@ -237,9 +288,7 @@ namespace HaKey::System
 			std::span<const KeyCode> generated_keys)
 			: ISystemKeyDispatcher(std::move(on_key)), reset_state(std::move(reset_state)),
 			  reconcile(std::move(reconcile)), toggles(toggles), generated_keys(generated_keys)
-		{
-			output_events.reserve(100);
-		}
+		{}
 
 		void Listen() override
 		{
@@ -268,11 +317,8 @@ namespace HaKey::System
 
 		void Send(std::span<const Core::Key> events) override
 		{
-			output_events.clear();
-			for (const auto& key : events)
-				output_events.push_back({.type = EV_KEY, .code = key.code, .value = key.state});
-			output_events.push_back({.type = EV_SYN, .code = SYN_REPORT});
-			WriteEvents(output_events);
+			output.Write(events, [this](auto batch) { WriteEvents(batch); },
+				std::chrono::steady_clock::now, [](auto deadline) { std::this_thread::sleep_until(deadline); });
 		}
 
 	private:
@@ -355,6 +401,7 @@ namespace HaKey::System
 
 		void CloseDevices() noexcept
 		{
+			output = {};
 			if (input_fd >= 0)
 			{
 				ioctl(input_fd, EVIOCGRAB, 0);
