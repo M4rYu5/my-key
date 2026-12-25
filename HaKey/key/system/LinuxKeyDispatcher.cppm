@@ -36,6 +36,11 @@ import :LinuxSettings;
 
 namespace HaKey::System
 {
+	bool IsMissingDevice(int error)
+	{
+		return error == ENOENT || error == ENODEV || error == ENXIO || error == EIO;
+	}
+
 	class LinuxKeyBitmap
 	{
 		static constexpr unsigned word_bits = sizeof(unsigned long) * 8;
@@ -166,6 +171,42 @@ namespace HaKey::System
 		}
 	};
 
+	// Read once per poll so continuous keyboard input does not starve the terminal.
+	// False means the device disappeared during the read or recovery.
+	export bool ReadLinuxInputBatch(LinuxInputSync& sync, const std::string& path,
+		auto read_events, auto forward, auto reconcile)
+	{
+		input_event buffer[16];
+		const std::span<input_event> events{buffer};
+		const ssize_t bytes = read_events(events);
+		if (bytes < 0)
+		{
+			const int error = errno;
+			if (error == EINTR)
+				return true;
+			if (IsMissingDevice(error))
+				return false;
+			ThrowDeviceError("Cannot read input device", path, error);
+		}
+		if (bytes == 0)
+			return false;
+		const auto size = static_cast<std::size_t>(bytes);
+		if (size > events.size_bytes() || size % sizeof(input_event))
+			ThrowDeviceError("Cannot read input device", path, EIO);
+
+		for (const auto& event : events.first(size / sizeof(input_event)))
+		{
+			const auto action = sync.Observe(event.type, event.code);
+			// The snapshot includes changes from events already copied into this batch.
+			// Discard the remainder so those events cannot be replayed after recovery.
+			if (action == LinuxInputSync::Action::Reconcile)
+				return reconcile();
+			if (action == LinuxInputSync::Action::Forward)
+				forward(event);
+		}
+		return true;
+	}
+
 	export class LinuxKeyDispatcher : public ISystemKeyDispatcher
 	{
 	private:
@@ -187,7 +228,7 @@ namespace HaKey::System
 		struct DeviceSession
 		{
 			LinuxKeyDispatcher& dispatcher;
-			~DeviceSession() { dispatcher.close_devices(); }
+			~DeviceSession() { dispatcher.CloseDevices(); }
 		};
 
 	public:
@@ -210,12 +251,12 @@ namespace HaKey::System
 				ListenResult result;
 				{
 					DeviceSession session{*this};
-					if (!open_input_device(*device, mode))
+					if (!OpenInputDevice(*device, mode))
 						continue;
 					std::cout << "Listening to " << device->name << " (" << device->path << ")\n"
 					          << "q + Enter: change device\n" << std::flush;
 
-					result = listen_to_device(*device);
+					result = ListenToDevice(*device);
 				}
 				reset_state();
 				ClearTerminal();
@@ -231,45 +272,40 @@ namespace HaKey::System
 			for (const auto& key : events)
 				output_events.push_back({.type = EV_KEY, .code = key.code, .value = key.state});
 			output_events.push_back({.type = EV_SYN, .code = SYN_REPORT});
-			write_events(output_events);
+			WriteEvents(output_events);
 		}
 
 	private:
-		static bool device_missing(int error)
+		static bool InputSetupFailed(const std::string& action, const InputDevice& device, int error)
 		{
-			return error == ENOENT || error == ENODEV || error == ENXIO || error == EIO;
-		}
-
-		static bool input_setup_failed(const std::string& action, const InputDevice& device, int error)
-		{
-			if (!device_missing(error))
+			if (!IsMissingDevice(error))
 				ThrowDeviceError(action, device.path, error);
 			std::cout << "The selected device disappeared. Please select again.\n";
 			return false;
 		}
 
-		bool open_input_device(const InputDevice& device, DeviceSelectionMode& mode)
+		bool OpenInputDevice(const InputDevice& device, DeviceSelectionMode& mode)
 		{
 			input_fd = open(device.persistent_path.c_str(), O_RDONLY | O_CLOEXEC);
 			if (input_fd < 0)
-				return input_setup_failed("Cannot open input device", device, errno);
+				return InputSetupFailed("Cannot open input device", device, errno);
 
 			// An event number may have been reused while the menu was open.
 			std::vector<char> name(device.name.size() + 2, '\0');
 			if (ioctl(input_fd, EVIOCGNAME(name.size() - 1), name.data()) < 0)
-				return input_setup_failed("Cannot read input device name", device, errno);
+				return InputSetupFailed("Cannot read input device name", device, errno);
 			if (device.name != name.data())
 			{
 				std::cout << "The selected device changed. Please select again.\n";
 				return false;
 			}
 			return SetupLinuxInputDevice([&] {
-				return setup_uinput_device(device, mode);
-			}, [&] { return grab_input_device(device, mode); },
+				return SetupUinputDevice(device, mode);
+			}, [&] { return GrabInputDevice(device, mode); },
 			[&] { SaveInputDevice(device.persistent_path); });
 		}
 
-		bool grab_input_device(const InputDevice& device, DeviceSelectionMode& mode)
+		bool GrabInputDevice(const InputDevice& device, DeviceSelectionMode& mode)
 		{
 			// Let the terminal receive the release of the selection key before grabbing input.
 			LinuxKeyBitmap keys;
@@ -279,15 +315,15 @@ namespace HaKey::System
 			if (ioctl(input_fd, EVIOCGRAB, 1) < 0)
 			{
 				const int error = errno;
-				if (device_missing(error))
+				if (IsMissingDevice(error))
 					mode = DeviceSelectionMode::Refresh;
-				return input_setup_failed("Cannot grab input device", device, error);
+				return InputSetupFailed("Cannot grab input device", device, error);
 			}
-			read_lock_leds();
+			ReadLockLeds();
 			return true;
 		}
 
-		bool setup_uinput_device(const InputDevice& device, DeviceSelectionMode& mode)
+		bool SetupUinputDevice(const InputDevice& device, DeviceSelectionMode& mode)
 		{
 			uinput_fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
 			if (uinput_fd < 0)
@@ -304,9 +340,9 @@ namespace HaKey::System
 			if (!enabled)
 			{
 				const int error = errno;
-				if (device_missing(error))
+				if (IsMissingDevice(error))
 					mode = DeviceSelectionMode::Refresh;
-				return input_setup_failed("Cannot read supported input keys", device, error);
+				return InputSetupFailed("Cannot read supported input keys", device, error);
 			}
 
 			struct uinput_setup usetup = {};
@@ -317,7 +353,7 @@ namespace HaKey::System
 			return true;
 		}
 
-		void close_devices() noexcept
+		void CloseDevices() noexcept
 		{
 			if (input_fd >= 0)
 			{
@@ -333,7 +369,7 @@ namespace HaKey::System
 			}
 		}
 
-		void read_lock_leds()
+		void ReadLockLeds()
 		{
 			const bool ok = ReadLinuxLockLeds(toggles, [this](unsigned long request, unsigned long* mask) {
 				return ioctl(input_fd, request, mask);
@@ -346,7 +382,7 @@ namespace HaKey::System
 			}
 		}
 
-		ListenResult listen_to_device(const InputDevice& device)
+		ListenResult ListenToDevice(const InputDevice& device)
 		{
 			TerminalInput terminal;
 			LinuxInputSync sync;
@@ -364,7 +400,7 @@ namespace HaKey::System
 					return ListenResult::Disconnected;
 				if (keyboard_events & POLLNVAL)
 					ThrowDeviceError("Invalid input descriptor for", device.path, EBADF);
-				if ((keyboard_events & POLLIN) && !read_input_event(device, sync))
+				if ((keyboard_events & POLLIN) && !ReadInputBatch(device, sync))
 					return ListenResult::Disconnected;
 
 				const auto terminal_events = descriptors[1].revents;
@@ -379,27 +415,18 @@ namespace HaKey::System
 			}
 		}
 
-		// False means the device disappeared during the read or recovery.
-		bool read_input_event(const InputDevice& device, LinuxInputSync& sync)
+		bool ReadInputBatch(const InputDevice& device, LinuxInputSync& sync)
 		{
-			input_event event;
-			const ssize_t bytes = read(input_fd, &event, sizeof(event));
-			if (bytes < 0 && errno == EINTR)
-				return true;
-			if (bytes == 0 || (bytes < 0 && device_missing(errno)))
-				return false;
-			if (bytes != sizeof(event))
-				ThrowDeviceError("Cannot read input device", device.path, bytes < 0 ? errno : EIO);
-
-			const auto action = sync.Observe(event.type, event.code);
-			if (action == LinuxInputSync::Action::Reconcile)
-				return restore_input_state(device);
-			if (action == LinuxInputSync::Action::Forward)
-				forward_event(event);
-			return true;
+			return ReadLinuxInputBatch(sync, device.path, [this](auto events) {
+				return read(input_fd, events.data(), events.size_bytes());
+			}, [this](const input_event& event) {
+				ForwardEvent(event);
+			}, [this, &device] {
+				return RestoreInputState(device);
+			});
 		}
 
-		void forward_event(const input_event& ev)
+		void ForwardEvent(const input_event& ev)
 		{
 			if (ev.type == EV_LED)
 			{
@@ -407,17 +434,17 @@ namespace HaKey::System
 				if (ev.code == LED_NUML) toggles.num_lock = ev.value != 0;
 			}
 			else if (ev.type != EV_KEY)
-				write_events({&ev, 1});
+				WriteEvents({&ev, 1});
 			else if (on_key)
 				on_key(Core::Key(ev.code, ev.value));
 		}
 
-		bool restore_input_state(const InputDevice& device)
+		bool RestoreInputState(const InputDevice& device)
 		{
 			LinuxKeyBitmap keys;
 			if (!keys.ReadPressed(input_fd))
 			{
-				if (device_missing(errno))
+				if (IsMissingDevice(errno))
 					return false;
 				ThrowDeviceError("Cannot recover pressed keys from", device.path, errno);
 			}
@@ -426,12 +453,12 @@ namespace HaKey::System
 			for (unsigned code = 1; code < KEY_CNT; ++code)
 				if (keys.Contains(code))
 					physical.push_back(static_cast<KeyCode>(code));
-			read_lock_leds();
+			ReadLockLeds();
 			reconcile(physical);
 			return true;
 		}
 
-		void write_events(std::span<const input_event> events)
+		void WriteEvents(std::span<const input_event> events)
 		{
 			WriteInputEvents(events, [this](auto batch) {
 				return write(uinput_fd, batch.data(), batch.size_bytes());

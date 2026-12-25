@@ -322,6 +322,133 @@ void LinuxLockLedReadFailure()
     }
 }
 
+void LinuxInputBatchBoundaries()
+{
+    input_event events[19];
+    for (int i = 0; i < 15; ++i)
+        events[i] = {.type = EV_MSC, .code = MSC_SCAN, .value = i};
+    events[15] = {.type = EV_KEY, .code = KEY_J, .value = 1};
+    events[16] = {.type = EV_SYN, .code = SYN_REPORT};
+    events[17] = {.type = EV_KEY, .code = KEY_J, .value = 0};
+    events[18] = {.type = EV_SYN, .code = SYN_REPORT};
+
+    System::LinuxInputSync sync;
+    std::span<const input_event> queued{events};
+    std::vector<input_event> forwarded;
+    for (auto expected : {16u, 19u})
+    {
+        int reads = 0;
+        const bool connected = System::ReadLinuxInputBatch(sync, "/dev/input/test",
+            [&](std::span<input_event> buffer) -> ssize_t {
+                Require(++reads == 1, "Read again before returning to poll");
+                Require(buffer.size() == 16, "Expected room for sixteen input events");
+                const auto available = queued.first(std::min(queued.size(), buffer.size()));
+                std::ranges::copy(available, buffer.begin());
+                queued = queued.subspan(available.size());
+                return available.size_bytes();
+            },
+            [&](const input_event& event) { forwarded.push_back(event); },
+            []() -> bool { throw std::logic_error("Reconciled a normal input batch"); });
+        Require(connected && reads == 1 && forwarded.size() == expected,
+                "Did not forward every event from the full or short read");
+    }
+
+    Require(std::ranges::equal(forwarded, events, [](const auto& a, const auto& b) {
+        return a.type == b.type && a.code == b.code && a.value == b.value;
+    }), "Changed event order across reads");
+}
+
+void LinuxInputBatchRecovery()
+{
+    const input_event events[] = {
+        {.type = EV_KEY, .code = KEY_J, .value = 1},
+        {.type = EV_SYN, .code = SYN_DROPPED},
+        {.type = EV_KEY, .code = KEY_K, .value = 1},
+        {.type = EV_SYN, .code = SYN_REPORT},
+        {.type = EV_KEY, .code = KEY_CAPSLOCK, .value = 1},
+        {.type = EV_SYN, .code = SYN_REPORT},
+        {.type = EV_KEY, .code = KEY_CAPSLOCK, .value = 0},
+        {.type = EV_SYN, .code = SYN_REPORT}
+    };
+    const input_event next[] = {
+        {.type = EV_KEY, .code = KEY_J, .value = 0},
+        {.type = EV_SYN, .code = SYN_REPORT}
+    };
+    constexpr int reconciled = -1;
+
+    for (bool split : {false, true})
+    {
+        System::LinuxInputSync sync;
+        std::vector<int> actions;
+        auto read_batch = [&](std::span<const input_event> queued) {
+            return System::ReadLinuxInputBatch(sync, "/dev/input/test",
+                [&](std::span<input_event> buffer) -> ssize_t {
+                    std::ranges::copy(queued, buffer.begin());
+                    return queued.size_bytes();
+                },
+                [&](const input_event& event) { actions.push_back(event.code); },
+                [&] { actions.push_back(reconciled); return true; });
+        };
+
+        std::span<const input_event> dropped_batch{events};
+        if (split)
+        {
+            Require(read_batch(dropped_batch.first(3)), "Disconnected before recovery");
+            Require(actions == std::vector<int>{KEY_J}, "Forwarded input while out of sync");
+            dropped_batch = dropped_batch.subspan(3);
+        }
+        Require(read_batch(dropped_batch), "Disconnected after successful recovery");
+        Require(actions == std::vector<int>{KEY_J, reconciled}, "Replayed stale input or missed recovery");
+        Require(read_batch(next), "Disconnected on fresh input");
+        Require(actions == std::vector<int>{KEY_J, reconciled, KEY_J, SYN_REPORT},
+                "Did not resume forwarding on the next read");
+    }
+}
+
+void LinuxInputBatchReadFailure()
+{
+    struct ReadResult
+    {
+        ssize_t bytes;
+        int error;
+        bool connected;
+        bool throws = false;
+    };
+    const ReadResult results[] = {
+        {-1, EINTR, true},
+        {0, 0, false},
+        {-1, ENODEV, false},
+        {-1, EIO, false},
+        {-1, EBADF, false, true},
+        {sizeof(input_event) + 1, 0, false, true},
+        {17 * sizeof(input_event), 0, false, true}
+    };
+    for (const auto& result : results)
+    {
+        System::LinuxInputSync sync;
+        int reads = 0;
+        bool connected = false;
+        bool threw = false;
+        try
+        {
+            connected = System::ReadLinuxInputBatch(sync, "/dev/input/test",
+                [&](auto) {
+                    Require(++reads == 1, "Retried the read before returning to poll");
+                    errno = result.error;
+                    return result.bytes;
+                },
+                [](const input_event&) { throw std::logic_error("Forwarded an invalid read"); },
+                []() -> bool { throw std::logic_error("Reconciled an invalid read"); });
+        }
+        catch (const std::runtime_error&)
+        {
+            threw = true;
+        }
+        Require(reads == 1 && threw == result.throws && connected == result.connected,
+                "Incorrect result for an interrupted, disconnected, or invalid read");
+    }
+}
+
 void LinuxShortWrite()
 {
     const input_event events[3]{};

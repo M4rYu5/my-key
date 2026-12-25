@@ -62,6 +62,9 @@ if(BUILD_TESTING)
         FailedDeviceSelection
         LinuxLockLedCapabilities
         LinuxLockLedReadFailure
+        LinuxInputBatchBoundaries
+        LinuxInputBatchRecovery
+        LinuxInputBatchReadFailure
         LinuxShortWrite
         LinuxWriteFailure
     )
