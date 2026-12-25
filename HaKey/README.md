@@ -39,17 +39,9 @@ cmake --build --preset linux-debug
 ./out/build/linux-debug/HaKey
 ```
 
-### Regression tests
+### Regression tests and benchmarks
 
-After building the Linux debug preset, run the dispatcher and system tests. They simulate keyboard events, device setup and output failures without device access or elevated privileges. On Windows, build the `x64-debug` preset and run `ctest --test-dir out/build/x64-debug --output-on-failure` to include the Windows key conversion tests.
-
-```sh
-ctest --test-dir out/build/linux-debug --output-on-failure
-```
-
-Run one case with `ctest --test-dir out/build/linux-debug -R '^HeldKeyOutput$'`. In VS Code, select the debug preset in CMake Tools, run **CMake: Configure**, build the tests and refresh Test Explorer. CMake supplies the source line for each case so the editor can show the Run Test icon beside the function.
-
-Define each case on its own line as `void CaseName()` starting in column one. CMake generates the runner and CTest entries from these signatures. List Linux-only cases after the target name in `add_hakey_tests` and guard their definitions with `#if LINUX`. Put Windows-only cases in `tests/WindowsTests.cpp`.
+See the [test guide](docs/tests.md) and [benchmark guide](docs/benchmarks.md).
 
 ### Release builds
 
@@ -60,20 +52,6 @@ Define each case on its own line as `void CaseName()` starting in column one. CM
 | Linux (Clang) | `cmake --preset linux-release` | `cmake --build --preset linux-release` |
 
 Run the Linux release build with `./out/build/linux-release/HaKey`.
-
-### Dispatcher benchmarks
-
-Build the standalone target explicitly. Default builds and CTest skip it.
-
-```sh
-cmake --preset linux-release
-cmake --build --preset linux-release --target KeyBenchmarks
-./out/build/linux-release/KeyBenchmarks
-```
-
-The benchmark runs synthetic key events through the dispatcher and all layers without opening a keyboard or sending OS events. It reports median time per input event and throughput across nine warmed-up runs of 600,000 events each. The full Caps+J chord counts as four input events. Other scenarios cover mixed typing, held Right Shift, navigation with Caps+D+S held, a partial match (`4vix`), and the complete `4vid` expansion. The expansion cost is averaged over eight input events, including the final release that generates the replacement. Check the output counts when comparing revisions, since changes in behavior can affect timing.
-
-For repeatable Linux comparisons, use the same release preset and optionally pin each run to the same available CPU with `taskset -c 4 ./out/build/linux-release/KeyBenchmarks`.
 
 ## Linux settings
 
